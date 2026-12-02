@@ -1,5 +1,5 @@
 import type { AppLanguage } from '@/types';
-import { formatDateShort, getLocale } from '@/utils/format';
+import { formatDateTime, formatNumber, formatWeekRange } from '@/utils/format';
 
 export function buildFinanceCsv(
   data: {
@@ -22,31 +22,33 @@ export function buildFinanceCsv(
     lines.push('');
   }
 
+  const fmtAmount = (n: number) => formatNumber(n, lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
   section(
     lang === 'ar' ? 'الإيرادات' : 'Income',
     ['Description', 'Amount', 'Date', 'Note'],
-    data.income.map(i => [i.desc, i.amount.toFixed(2), i.date, i.note ?? '']),
+    data.income.map(i => [i.desc, fmtAmount(i.amount), i.date, i.note ?? '']),
   );
 
   section(
     lang === 'ar' ? 'المشتريات' : 'Purchases',
     ['Name', 'Category', 'Supplier', 'Amount', 'Date', 'Note'],
-    data.purchases.map(p => [p.name, p.category, p.supplier ?? '', p.amount.toFixed(2), p.date, p.note ?? '']),
+    data.purchases.map(p => [p.name, p.category, p.supplier ?? '', fmtAmount(p.amount), p.date, p.note ?? '']),
   );
 
   section(
     lang === 'ar' ? 'الأجور' : 'Wages',
     ['Worker', 'Amount', 'Date', 'Note'],
-    data.wages.map(w => [w.worker, w.amount.toFixed(2), w.date, w.note ?? '']),
+    data.wages.map(w => [w.worker, fmtAmount(w.amount), w.date, w.note ?? '']),
   );
 
   section(
     lang === 'ar' ? 'السحوبات' : 'Withdrawals',
     ['Description', 'Amount', 'Date', 'Note'],
-    data.withdrawals.map(w => [w.desc, w.amount.toFixed(2), w.date, w.note ?? '']),
+    data.withdrawals.map(w => [w.desc, fmtAmount(w.amount), w.date, w.note ?? '']),
   );
 
-  lines.push(`${lang === 'ar' ? 'تاريخ التصدير' : 'Exported'}: ${new Date().toLocaleString(getLocale(lang))}`);
+  lines.push(`${lang === 'ar' ? 'تاريخ التصدير' : 'Exported'}: ${formatDateTime(new Date(), lang)}`);
   return bom + lines.join('\n');
 }
 
@@ -58,5 +60,5 @@ function escapeCsv(value: string): string {
 }
 
 export function formatMonthRangeLabel(start: Date, end: Date, lang: AppLanguage): string {
-  return `${formatDateShort(start, lang)} – ${formatDateShort(end, lang)}`;
+  return formatWeekRange(start, end, lang);
 }

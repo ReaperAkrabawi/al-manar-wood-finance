@@ -1,0 +1,59 @@
+#!/usr/bin/expect -f
+set timeout 300
+log_user 1
+
+cd [file dirname [file dirname [info script]]]
+
+spawn npx eas-cli credentials -p android
+
+# development -> preview
+expect -re "Which build profile"
+send "\033\[B\r"
+
+# Keystore -> Google Service Account
+expect -re "What do you want to do"
+send "\033\[B\r"
+
+# Play Store -> Manage FCM V1
+expect -re "What do you want to do"
+send "\033\[B\r"
+
+# Set up FCM V1 (first option)
+expect -re "What do you want to do"
+send "\r"
+
+expect {
+  -re "Upload a new service account key|Upload a Google Service Account Key" {
+    send "\r"
+    exp_continue
+  }
+  -re "Path to Google Service Account file" {
+    send "./google-service-account.json\r"
+    exp_continue
+  }
+  -re "google-service-account\\.json" {
+    send "Y\r"
+    exp_continue
+  }
+  -re "detected" {
+    send "Y\r"
+    exp_continue
+  }
+  -re "Would you like to use it" {
+    send "Y\r"
+    exp_continue
+  }
+  -re "assigned|uploaded|successfully" {
+    exp_continue
+  }
+  -re "What do you want to do" {
+    send "\033\[B\033\[B\033\[B\033\[B\033\[B\r"
+    exp_continue
+  }
+  -re "Exit" {
+    send "\r"
+  }
+  eof
+}
+
+wait

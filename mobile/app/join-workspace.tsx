@@ -15,11 +15,14 @@ import * as Haptics from 'expo-haptics';
 import { router, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Card } from '@/components/ui/Card';
+import { HeroGradient } from '@/components/ui/HeroGradient';
 import { useAuth } from '@/context/AuthContext';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { useToast } from '@/context/ToastContext';
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
+import { formatJoinWorkspaceError } from '@/utils/workspaceErrors';
 
 export default function JoinWorkspaceScreen() {
   const colors = useColors();
@@ -60,8 +63,7 @@ export default function JoinWorkspaceScreen() {
       showToast(t('workspace.joined'));
       router.replace('/');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : t('workspace.joinFailed');
-      showToast(msg === 'Already a member' ? t('workspace.alreadyMember') : msg, 'error');
+      showToast(formatJoinWorkspaceError(err, t), 'error');
     } finally {
       setLoading(false);
     }
@@ -78,47 +80,48 @@ export default function JoinWorkspaceScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView
-        contentContainerStyle={[styles.content, { paddingTop: insets.top + 40, paddingBottom: insets.bottom + 24 }]}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.header}>
-          <View style={[styles.logoWrap, { backgroundColor: colors.incomeLight }]}>
-            <Feather name="users" size={28} color={colors.income} />
+        <HeroGradient paddingTop={insets.top + 32}>
+          <View style={styles.header}>
+            <View style={[styles.logoWrap, { backgroundColor: 'rgba(255,255,255,0.15)' }]}>
+              <Feather name="users" size={28} color="#FFFFFF" />
+            </View>
+            <Text style={styles.title}>{t('workspace.title')}</Text>
+            <Text style={styles.subtitle}>{t('workspace.subtitle')}</Text>
           </View>
-          <Text style={[styles.title, { color: colors.foreground }]}>{t('workspace.title')}</Text>
-          <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>{t('workspace.subtitle')}</Text>
-        </View>
+        </HeroGradient>
 
+        <View style={styles.body}>
         {mode === 'choose' && (
           <View style={styles.actions}>
-            <TouchableOpacity
-              style={[styles.actionCard, { backgroundColor: colors.card, borderColor: colors.border }]}
-              onPress={() => setMode('create')}
-            >
-              <Feather name="plus-circle" size={24} color={colors.income} />
-              <View style={styles.actionText}>
-                <Text style={[styles.actionTitle, { color: colors.foreground }]}>{t('workspace.createNew')}</Text>
-                <Text style={[styles.actionSub, { color: colors.mutedForeground }]}>{t('workspace.createNewSub')}</Text>
-              </View>
-              <Feather name="chevron-right" size={20} color={colors.mutedForeground} />
-            </TouchableOpacity>
+            <Card style={styles.actionCard} padded>
+              <TouchableOpacity style={styles.actionInner} onPress={() => setMode('create')}>
+                <Feather name="plus-circle" size={24} color={colors.income} />
+                <View style={styles.actionText}>
+                  <Text style={[styles.actionTitle, { color: colors.foreground }]}>{t('workspace.createNew')}</Text>
+                  <Text style={[styles.actionSub, { color: colors.mutedForeground }]}>{t('workspace.createNewSub')}</Text>
+                </View>
+                <Feather name="chevron-right" size={20} color={colors.mutedForeground} />
+              </TouchableOpacity>
+            </Card>
 
-            <TouchableOpacity
-              style={[styles.actionCard, { backgroundColor: colors.card, borderColor: colors.border }]}
-              onPress={() => setMode('join')}
-            >
-              <Feather name="link" size={24} color={colors.income} />
-              <View style={styles.actionText}>
-                <Text style={[styles.actionTitle, { color: colors.foreground }]}>{t('workspace.joinExisting')}</Text>
-                <Text style={[styles.actionSub, { color: colors.mutedForeground }]}>{t('workspace.joinExistingSub')}</Text>
-              </View>
-              <Feather name="chevron-right" size={20} color={colors.mutedForeground} />
-            </TouchableOpacity>
+            <Card style={styles.actionCard} padded>
+              <TouchableOpacity style={styles.actionInner} onPress={() => setMode('join')}>
+                <Feather name="link" size={24} color={colors.primary} />
+                <View style={styles.actionText}>
+                  <Text style={[styles.actionTitle, { color: colors.foreground }]}>{t('workspace.joinExisting')}</Text>
+                  <Text style={[styles.actionSub, { color: colors.mutedForeground }]}>{t('workspace.joinExistingSub')}</Text>
+                </View>
+                <Feather name="chevron-right" size={20} color={colors.mutedForeground} />
+              </TouchableOpacity>
+            </Card>
           </View>
         )}
 
         {mode === 'create' && (
-          <View style={[styles.form, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <Card style={styles.form}>
             <Text style={[styles.label, { color: colors.mutedForeground }]}>{t('workspace.nameLabel')}</Text>
             <TextInput
               style={[styles.input, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.secondary }]}
@@ -128,20 +131,20 @@ export default function JoinWorkspaceScreen() {
               placeholderTextColor={colors.mutedForeground}
             />
             <TouchableOpacity
-              style={[styles.submitBtn, { backgroundColor: colors.income, opacity: loading ? 0.7 : 1 }]}
+              style={[styles.submitBtn, { backgroundColor: colors.primary, opacity: loading ? 0.7 : 1 }]}
               onPress={handleCreate}
               disabled={loading}
             >
-              {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.submitText}>{t('workspace.create')}</Text>}
+              {loading ? <ActivityIndicator color={colors.primaryForeground} /> : <Text style={[styles.submitText, { color: colors.primaryForeground }]}>{t('workspace.create')}</Text>}
             </TouchableOpacity>
             <TouchableOpacity onPress={() => setMode('choose')}>
               <Text style={[styles.backLink, { color: colors.mutedForeground }]}>{t('workspace.back')}</Text>
             </TouchableOpacity>
-          </View>
+          </Card>
         )}
 
         {mode === 'join' && (
-          <View style={[styles.form, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <Card style={styles.form}>
             <Text style={[styles.label, { color: colors.mutedForeground }]}>{t('workspace.inviteCode')}</Text>
             <TextInput
               style={[styles.input, styles.codeInput, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.secondary }]}
@@ -153,36 +156,37 @@ export default function JoinWorkspaceScreen() {
               maxLength={6}
             />
             <TouchableOpacity
-              style={[styles.submitBtn, { backgroundColor: colors.income, opacity: loading ? 0.7 : 1 }]}
+              style={[styles.submitBtn, { backgroundColor: colors.primary, opacity: loading ? 0.7 : 1 }]}
               onPress={handleJoin}
               disabled={loading}
             >
-              {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.submitText}>{t('workspace.join')}</Text>}
+              {loading ? <ActivityIndicator color={colors.primaryForeground} /> : <Text style={[styles.submitText, { color: colors.primaryForeground }]}>{t('workspace.join')}</Text>}
             </TouchableOpacity>
             <TouchableOpacity onPress={() => setMode('choose')}>
               <Text style={[styles.backLink, { color: colors.mutedForeground }]}>{t('workspace.back')}</Text>
             </TouchableOpacity>
-          </View>
+          </Card>
         )}
 
         <TouchableOpacity onPress={handleSignOut} style={styles.signOut}>
           <Feather name="log-out" size={16} color={colors.destructive} />
           <Text style={[styles.signOutText, { color: colors.destructive }]}>{t('auth.signOut')}</Text>
         </TouchableOpacity>
+        </View>
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  content: {
+  body: {
     paddingHorizontal: 24,
-    flexGrow: 1,
+    paddingTop: 20,
   },
   header: {
     alignItems: 'center',
-    marginBottom: 32,
     gap: 8,
+    paddingBottom: 8,
   },
   logoWrap: {
     width: 64,
@@ -195,23 +199,25 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 24,
     fontFamily: 'Inter_700Bold',
+    color: '#FFFFFF',
   },
   subtitle: {
     fontSize: 14,
     fontFamily: 'Inter_400Regular',
     textAlign: 'center',
     lineHeight: 20,
+    color: 'rgba(255,255,255,0.75)',
   },
   actions: {
     gap: 12,
   },
   actionCard: {
+    marginBottom: 0,
+  },
+  actionInner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
-    padding: 18,
-    borderRadius: 16,
-    borderWidth: 1,
   },
   actionText: {
     flex: 1,
@@ -226,9 +232,6 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_400Regular',
   },
   form: {
-    borderRadius: 20,
-    borderWidth: 1,
-    padding: 20,
     gap: 14,
   },
   label: {
@@ -255,7 +258,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   submitText: {
-    color: '#fff',
     fontSize: 16,
     fontFamily: 'Inter_600SemiBold',
   },

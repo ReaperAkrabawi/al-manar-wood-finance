@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   collection,
@@ -14,13 +15,16 @@ import { useSettings } from '@/context/SettingsContext';
 import { useToast } from '@/context/ToastContext';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { getFirebaseDb, isFirebaseConfigured } from '@/lib/firebase';
-import { uploadPhotoFromBase64 } from '@/services/photoUpload';
+import { deletePhoto, isWorkerPhotoUrl, isPhotoUploadConfigured, uploadPhotoFromBase64 } from '@/services/photoUpload';
+import { getPushDeviceId } from '@/services/pushNotifications';
+import { notifyTransactionDeleted } from '@/services/transactionNotify';
 import type { Income, Period, Purchase, Wage, Withdrawal } from '@/types';
 import { filterByDateRange, getDateRange } from '@/utils/dateRange';
 import { formatMonthShort } from '@/utils/format';
 import { genId } from '@/utils/id';
 import { isBase64Photo } from '@/utils/photoUri';
 import { toFirestoreDoc } from '@/utils/firestore';
+import { buildRecentTransactions, type RecentTransaction } from '@/utils/entryHelpers';
 import { useTranslation } from '@/hooks/useTranslation';
 
 async function withSyncError<T>(fn: () => Promise<T>, onError: () => void): Promise<T> {
@@ -52,12 +56,34 @@ async function resolvePhotoForSave(
   entryId: string,
   photo: string | undefined,
   user: ReturnType<typeof useAuth>['user'],
+  onUploadFailed: () => void,
 ): Promise<string | undefined> {
   if (!photo || !isBase64Photo(photo) || !user) return photo;
+  if (!isPhotoUploadConfigured()) {
+    onUploadFailed();
+    return photo;
+  }
   try {
     return await uploadPhotoFromBase64(workspaceId, entryType, entryId, photo, user);
-  } catch {
+  } catch (err) {
+    console.error('Photo upload failed:', err);
+    onUploadFailed();
     return photo;
+  }
+}
+
+async function removeWorkerPhotoIfNeeded(
+  workspaceId: string,
+  entryType: 'income' | 'purchases',
+  entryId: string,
+  photo: string | undefined,
+  user: ReturnType<typeof useAuth>['user'],
+): Promise<void> {
+  if (!photo || !isWorkerPhotoUrl(photo) || !user) return;
+  try {
+    await deletePhoto(workspaceId, entryType, entryId, user);
+  } catch (err) {
+    console.error('Photo delete failed:', err);
   }
 }
 
@@ -99,6 +125,7 @@ interface FinanceContextValue {
   getMonthlyTrend: () => Array<{ label: string; income: number; expenses: number }>;
   getPurchasesByCategory: () => Array<{ category: string; total: number }>;
   getWagesByWorker: () => Array<{ worker: string; total: number }>;
+  recentTransactions: RecentTransaction[];
 }
 
 const FinanceContext = createContext<FinanceContextValue | null>(null);
@@ -110,11 +137,15 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const { showToast } = useToast();
   const { t } = useTranslation();
   const reportSyncError = useCallback(() => showToast(t('toasts.syncError'), 'error'), [showToast, t]);
+  const reportPhotoUploadFailed = useCallback(
+    () => showToast(t('toasts.photoUploadFailed'), 'error'),
+    [showToast, t],
+  );
   const [income, setIncome] = useState<Income[]>([]);
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [wages, setWages] = useState<Wage[]>([]);
   const [withdrawals, setWithdrawals] = useState<Withdrawal[]>([]);
-  const [period, setPeriod] = useState<Period>('month');
+  const [period, setPeriod] = useState<Period>('all');
   const [syncing, setSyncing] = useState(true);
 
   useEffect(() => {
@@ -145,24 +176,27 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setIncome(items);
         AsyncStorage.setItem(CACHE_KEYS.income, JSON.stringify(items)).catch(() => {});
-      }),
+      }, err => console.error('Firestore listener error (income):', err)),
       onSnapshot(collection(db, 'workspaces', workspaceId, 'purchases'), snap => {
         const items = snap.docs.map(d => ({ id: d.id, ...d.data() } as Purchase));
         items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setPurchases(items);
         AsyncStorage.setItem(CACHE_KEYS.purchases, JSON.stringify(items)).catch(() => {});
-      }),
+      }, err => console.error('Firestore listener error (purchases):', err)),
       onSnapshot(collection(db, 'workspaces', workspaceId, 'wages'), snap => {
         const items = snap.docs.map(d => ({ id: d.id, ...d.data() } as Wage));
         items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setWages(items);
         AsyncStorage.setItem(CACHE_KEYS.wages, JSON.stringify(items)).catch(() => {});
-      }),
+      }, err => console.error('Firestore listener error (wages):', err)),
       onSnapshot(collection(db, 'workspaces', workspaceId, 'withdrawals'), snap => {
         const items = snap.docs.map(d => ({ id: d.id, ...d.data() } as Withdrawal));
         items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setWithdrawals(items);
         AsyncStorage.setItem(CACHE_KEYS.withdrawals, JSON.stringify(items)).catch(() => {});
+        setSyncing(false);
+      }, err => {
+        console.error('Firestore listener error (withdrawals):', err);
         setSyncing(false);
       }),
     ];
@@ -174,13 +208,17 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     const id = genId();
     let photo = item.photo;
     if (workspaceId && user) {
+      const createdByDeviceId = Platform.OS === 'android' ? await getPushDeviceId() : undefined;
       await withSyncError(async () => {
-        photo = await resolvePhotoForSave(workspaceId, 'income', id, photo, user);
+        photo = await resolvePhotoForSave(workspaceId, 'income', id, photo, user, reportPhotoUploadFailed);
         const db = getFirebaseDb();
         await setDoc(doc(db, 'workspaces', workspaceId, 'income', id), toFirestoreDoc({
           ...item,
           photo,
           id,
+          createdBy: user.uid,
+          createdByDeviceId,
+          createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         }));
       }, reportSyncError);
@@ -191,19 +229,23 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       AsyncStorage.setItem(CACHE_KEYS.income, JSON.stringify(updated));
       return updated;
     });
-  }, [workspaceId, user]);
+  }, [workspaceId, user, reportPhotoUploadFailed]);
 
   const addPurchase = useCallback(async (item: Omit<Purchase, 'id'>) => {
     const id = genId();
     let photo = item.photo;
     if (workspaceId && user) {
+      const createdByDeviceId = Platform.OS === 'android' ? await getPushDeviceId() : undefined;
       await withSyncError(async () => {
-        photo = await resolvePhotoForSave(workspaceId, 'purchases', id, photo, user);
+        photo = await resolvePhotoForSave(workspaceId, 'purchases', id, photo, user, reportPhotoUploadFailed);
         const db = getFirebaseDb();
         await setDoc(doc(db, 'workspaces', workspaceId, 'purchases', id), toFirestoreDoc({
           ...item,
           photo,
           id,
+          createdBy: user.uid,
+          createdByDeviceId,
+          createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         }));
       }, reportSyncError);
@@ -214,16 +256,20 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       AsyncStorage.setItem(CACHE_KEYS.purchases, JSON.stringify(updated));
       return updated;
     });
-  }, [workspaceId, user]);
+  }, [workspaceId, user, reportPhotoUploadFailed]);
 
   const addWage = useCallback(async (item: Omit<Wage, 'id'>) => {
     const id = genId();
-    if (workspaceId) {
+    if (workspaceId && user) {
+      const createdByDeviceId = Platform.OS === 'android' ? await getPushDeviceId() : undefined;
       await withSyncError(async () => {
         const db = getFirebaseDb();
         await setDoc(doc(db, 'workspaces', workspaceId, 'wages', id), toFirestoreDoc({
           ...item,
           id,
+          createdBy: user.uid,
+          createdByDeviceId,
+          createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         }));
       }, reportSyncError);
@@ -234,16 +280,20 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       AsyncStorage.setItem(CACHE_KEYS.wages, JSON.stringify(updated));
       return updated;
     });
-  }, [workspaceId]);
+  }, [workspaceId, user]);
 
   const addWithdrawal = useCallback(async (item: Omit<Withdrawal, 'id'>) => {
     const id = genId();
-    if (workspaceId) {
+    if (workspaceId && user) {
+      const createdByDeviceId = Platform.OS === 'android' ? await getPushDeviceId() : undefined;
       await withSyncError(async () => {
         const db = getFirebaseDb();
         await setDoc(doc(db, 'workspaces', workspaceId, 'withdrawals', id), toFirestoreDoc({
           ...item,
           id,
+          createdBy: user.uid,
+          createdByDeviceId,
+          createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         }));
       }, reportSyncError);
@@ -254,12 +304,18 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       AsyncStorage.setItem(CACHE_KEYS.withdrawals, JSON.stringify(updated));
       return updated;
     });
-  }, [workspaceId]);
+  }, [workspaceId, user]);
 
   const editIncome = useCallback(async (id: string, updates: Partial<Income>) => {
+    const existing = income.find(i => i.id === id);
     let nextUpdates = { ...updates };
     if (workspaceId && user && updates.photo !== undefined) {
-      nextUpdates.photo = await resolvePhotoForSave(workspaceId, 'income', id, updates.photo, user);
+      if (existing?.photo && existing.photo !== updates.photo) {
+        await removeWorkerPhotoIfNeeded(workspaceId, 'income', id, existing.photo, user);
+      }
+      nextUpdates.photo = await resolvePhotoForSave(
+        workspaceId, 'income', id, updates.photo, user, reportPhotoUploadFailed,
+      );
     }
     if (workspaceId) {
       await withSyncError(async () => {
@@ -276,12 +332,18 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       AsyncStorage.setItem(CACHE_KEYS.income, JSON.stringify(updated));
       return updated;
     });
-  }, [workspaceId, user]);
+  }, [workspaceId, user, income, reportPhotoUploadFailed]);
 
   const editPurchase = useCallback(async (id: string, updates: Partial<Purchase>) => {
+    const existing = purchases.find(p => p.id === id);
     let nextUpdates = { ...updates };
     if (workspaceId && user && updates.photo !== undefined) {
-      nextUpdates.photo = await resolvePhotoForSave(workspaceId, 'purchases', id, updates.photo, user);
+      if (existing?.photo && existing.photo !== updates.photo) {
+        await removeWorkerPhotoIfNeeded(workspaceId, 'purchases', id, existing.photo, user);
+      }
+      nextUpdates.photo = await resolvePhotoForSave(
+        workspaceId, 'purchases', id, updates.photo, user, reportPhotoUploadFailed,
+      );
     }
     if (workspaceId) {
       await withSyncError(async () => {
@@ -298,7 +360,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       AsyncStorage.setItem(CACHE_KEYS.purchases, JSON.stringify(updated));
       return updated;
     });
-  }, [workspaceId, user]);
+  }, [workspaceId, user, purchases, reportPhotoUploadFailed]);
 
   const editWage = useCallback(async (id: string, updates: Partial<Wage>) => {
     if (workspaceId) {
@@ -337,6 +399,26 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   }, [workspaceId]);
 
   const deleteIncome = useCallback(async (id: string) => {
+    const existing = income.find(i => i.id === id);
+    if (workspaceId && user && existing?.photo) {
+      await removeWorkerPhotoIfNeeded(workspaceId, 'income', id, existing.photo, user);
+    }
+    if (workspaceId && user && existing) {
+      const deletedByDeviceId = Platform.OS === 'android' ? await getPushDeviceId() : undefined;
+      const ref = doc(getFirebaseDb(), 'workspaces', workspaceId, 'income', id);
+      await updateDoc(ref, { deletedBy: user.uid, deletedByDeviceId });
+      await deleteDoc(ref);
+      void notifyTransactionDeleted({
+        workspaceId,
+        type: 'income',
+        entryId: id,
+        amount: existing.amount,
+        date: existing.date,
+        desc: existing.desc,
+        createdByDeviceId: deletedByDeviceId,
+      });
+      return;
+    }
     if (workspaceId) {
       await deleteDoc(doc(getFirebaseDb(), 'workspaces', workspaceId, 'income', id));
       return;
@@ -346,9 +428,29 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       AsyncStorage.setItem(CACHE_KEYS.income, JSON.stringify(updated));
       return updated;
     });
-  }, [workspaceId]);
+  }, [workspaceId, user, income]);
 
   const deletePurchase = useCallback(async (id: string) => {
+    const existing = purchases.find(p => p.id === id);
+    if (workspaceId && user && existing?.photo) {
+      await removeWorkerPhotoIfNeeded(workspaceId, 'purchases', id, existing.photo, user);
+    }
+    if (workspaceId && user && existing) {
+      const deletedByDeviceId = Platform.OS === 'android' ? await getPushDeviceId() : undefined;
+      const ref = doc(getFirebaseDb(), 'workspaces', workspaceId, 'purchases', id);
+      await updateDoc(ref, { deletedBy: user.uid, deletedByDeviceId });
+      await deleteDoc(ref);
+      void notifyTransactionDeleted({
+        workspaceId,
+        type: 'purchases',
+        entryId: id,
+        amount: existing.amount,
+        date: existing.date,
+        name: existing.name,
+        createdByDeviceId: deletedByDeviceId,
+      });
+      return;
+    }
     if (workspaceId) {
       await deleteDoc(doc(getFirebaseDb(), 'workspaces', workspaceId, 'purchases', id));
       return;
@@ -358,9 +460,26 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       AsyncStorage.setItem(CACHE_KEYS.purchases, JSON.stringify(updated));
       return updated;
     });
-  }, [workspaceId]);
+  }, [workspaceId, user, purchases]);
 
   const deleteWage = useCallback(async (id: string) => {
+    const existing = wages.find(w => w.id === id);
+    if (workspaceId && user && existing) {
+      const deletedByDeviceId = Platform.OS === 'android' ? await getPushDeviceId() : undefined;
+      const ref = doc(getFirebaseDb(), 'workspaces', workspaceId, 'wages', id);
+      await updateDoc(ref, { deletedBy: user.uid, deletedByDeviceId });
+      await deleteDoc(ref);
+      void notifyTransactionDeleted({
+        workspaceId,
+        type: 'wages',
+        entryId: id,
+        amount: existing.amount,
+        date: existing.date,
+        worker: existing.worker,
+        createdByDeviceId: deletedByDeviceId,
+      });
+      return;
+    }
     if (workspaceId) {
       await deleteDoc(doc(getFirebaseDb(), 'workspaces', workspaceId, 'wages', id));
       return;
@@ -370,9 +489,26 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       AsyncStorage.setItem(CACHE_KEYS.wages, JSON.stringify(updated));
       return updated;
     });
-  }, [workspaceId]);
+  }, [workspaceId, user, wages]);
 
   const deleteWithdrawal = useCallback(async (id: string) => {
+    const existing = withdrawals.find(w => w.id === id);
+    if (workspaceId && user && existing) {
+      const deletedByDeviceId = Platform.OS === 'android' ? await getPushDeviceId() : undefined;
+      const ref = doc(getFirebaseDb(), 'workspaces', workspaceId, 'withdrawals', id);
+      await updateDoc(ref, { deletedBy: user.uid, deletedByDeviceId });
+      await deleteDoc(ref);
+      void notifyTransactionDeleted({
+        workspaceId,
+        type: 'withdrawals',
+        entryId: id,
+        amount: existing.amount,
+        date: existing.date,
+        desc: existing.desc,
+        createdByDeviceId: deletedByDeviceId,
+      });
+      return;
+    }
     if (workspaceId) {
       await deleteDoc(doc(getFirebaseDb(), 'workspaces', workspaceId, 'withdrawals', id));
       return;
@@ -382,7 +518,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       AsyncStorage.setItem(CACHE_KEYS.withdrawals, JSON.stringify(updated));
       return updated;
     });
-  }, [workspaceId]);
+  }, [workspaceId, user, withdrawals]);
 
   const payRecurringWages = useCallback(async (): Promise<number> => {
     const now = new Date();
@@ -454,6 +590,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const allTimeWithdrawals = withdrawals.reduce((s, w) => s + w.amount, 0);
   const allTimeNet = allTimeIncome - allTimePurchases - allTimeWages - allTimeWithdrawals;
 
+  const recentTransactions = useMemo(
+    () => buildRecentTransactions(income, purchases, wages, withdrawals),
+    [income, purchases, wages, withdrawals],
+  );
+
   return (
     <FinanceContext.Provider value={{
       income, purchases, wages, withdrawals, syncing,
@@ -466,6 +607,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       allTimeIncome, allTimePurchases, allTimeWages, allTimeWithdrawals, allTimeNet,
       payRecurringWages,
       getMonthlyTrend, getPurchasesByCategory, getWagesByWorker,
+      recentTransactions,
     }}>
       {children}
     </FinanceContext.Provider>

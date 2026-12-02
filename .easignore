@@ -1,0 +1,10 @@
+# EAS upload exclusions (monorepo root)
+.tools/
+firebase/
+worker/
+mobile/node_modules/
+mobile/.expo/
+mobile/.expo-release-check/
+mobile/dist/
+mobile/build-output.apk
+mobile/build-output.apk.cpgz

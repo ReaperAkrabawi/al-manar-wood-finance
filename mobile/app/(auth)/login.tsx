@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -16,6 +16,9 @@ import * as Haptics from 'expo-haptics';
 import { router, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Card } from '@/components/ui/Card';
+import { HeroGradient } from '@/components/ui/HeroGradient';
+import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { useAuth } from '@/context/AuthContext';
 import { useSettings } from '@/context/SettingsContext';
 import { useToast } from '@/context/ToastContext';
@@ -36,7 +39,7 @@ export default function LoginScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { signIn, signUp, resetPassword, isConfigured } = useAuth();
-  const { refreshBiometricEnabled } = useSettings();
+  const { refreshBiometricEnabled, unlockBiometric } = useSettings();
   const { showToast } = useToast();
   const { t } = useTranslation();
 
@@ -48,7 +51,6 @@ export default function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [canQuickSignIn, setCanQuickSignIn] = useState(false);
   const [labelType, setLabelType] = useState<'faceId' | 'fingerprint' | 'deviceUnlock'>('deviceUnlock');
-  const autoPrompted = useRef(false);
 
   const labelKey =
     labelType === 'faceId'
@@ -73,8 +75,9 @@ export default function LoginScreen() {
   }, []);
 
   const navigateAfterAuth = useCallback(() => {
+    unlockBiometric();
     router.replace('/join-workspace' as Href);
-  }, []);
+  }, [unlockBiometric]);
 
   const maybeOfferBiometricSetup = useCallback(
     (userEmail: string, userPassword: string) => {
@@ -106,6 +109,7 @@ export default function LoginScreen() {
                 try {
                   await enableBiometricLogin(userEmail, userPassword);
                   await refreshBiometricEnabled();
+                  unlockBiometric();
                   showToast(t('biometric.enabled'));
                 } catch {
                   showToast(t('biometric.enableFailed'), 'error');
@@ -117,7 +121,7 @@ export default function LoginScreen() {
         );
       })();
     },
-    [labelKey, navigateAfterAuth, refreshBiometricEnabled, showToast, t],
+    [labelKey, navigateAfterAuth, refreshBiometricEnabled, unlockBiometric, showToast, t],
   );
 
   const handleBiometricSignIn = useCallback(async () => {
@@ -135,22 +139,17 @@ export default function LoginScreen() {
         setLoading(false);
         return;
       }
+      unlockBiometric();
       await signIn(creds.email, creds.password);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       showToast(t('auth.welcomeBack'));
-      router.replace('/join-workspace' as Href);
+      navigateAfterAuth();
     } catch (err: unknown) {
       showToast(t(getAuthErrorKey(err)), 'error');
     } finally {
       setLoading(false);
     }
-  }, [loading, showToast, signIn, t]);
-
-  useEffect(() => {
-    if (Platform.OS === 'web' || !canQuickSignIn || autoPrompted.current) return;
-    autoPrompted.current = true;
-    handleBiometricSignIn();
-  }, [canQuickSignIn, handleBiometricSignIn]);
+  }, [loading, showToast, signIn, navigateAfterAuth, unlockBiometric, t]);
 
   async function handleForgotPassword() {
     const target = email.trim();
@@ -188,9 +187,11 @@ export default function LoginScreen() {
     try {
       if (mode === 'signin') {
         await signIn(email, password);
+        unlockBiometric();
         showToast(t('auth.welcomeBack'));
       } else {
         await signUp(email, password, displayName.trim() || undefined);
+        unlockBiometric();
         showToast(t('auth.accountCreated'));
       }
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -218,32 +219,35 @@ export default function LoginScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView
-        contentContainerStyle={[styles.content, { paddingTop: insets.top + 40, paddingBottom: insets.bottom + 24 }]}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.header}>
-          <View style={[styles.logoWrap, { backgroundColor: colors.incomeLight }]}>
-            <Feather name="trending-up" size={28} color={colors.income} />
+        <HeroGradient paddingTop={insets.top + 24}>
+          <View style={styles.header}>
+            <View style={[styles.logoWrap, { backgroundColor: 'rgba(255,255,255,0.15)' }]}>
+              <Feather name="trending-up" size={28} color="#FFFFFF" />
+            </View>
+            <Text style={[styles.title, { color: '#FFFFFF' }]}>{t('home.brandName')}</Text>
+            <Text style={[styles.subtitle, { color: 'rgba(255,255,255,0.75)' }]}>
+              {mode === 'signin' ? t('auth.signInSub') : t('auth.signUpSub')}
+            </Text>
           </View>
-          <Text style={[styles.title, { color: colors.foreground }]}>{t('home.brandName')}</Text>
-          <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>
-            {mode === 'signin' ? t('auth.signInSub') : t('auth.signUpSub')}
-          </Text>
-        </View>
+        </HeroGradient>
 
+        <View style={styles.body}>
         {canQuickSignIn && mode === 'signin' && (
           <TouchableOpacity
             onPress={handleBiometricSignIn}
             disabled={loading}
-            style={[styles.bioBtn, { backgroundColor: colors.income, opacity: loading ? 0.7 : 1 }]}
+            style={[styles.bioBtn, { backgroundColor: colors.primary, opacity: loading ? 0.7 : 1 }]}
             activeOpacity={0.85}
           >
-            <Feather name="smartphone" size={20} color="#fff" />
-            <Text style={styles.bioBtnText}>{t('biometric.unlockButton', { type: t(labelKey) })}</Text>
+            <Feather name="smartphone" size={20} color={colors.primaryForeground} />
+            <Text style={[styles.bioBtnText, { color: colors.primaryForeground }]}>{t('biometric.unlockButton', { type: t(labelKey) })}</Text>
           </TouchableOpacity>
         )}
 
-        <View style={[styles.form, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <Card style={styles.form}>
           {mode === 'signup' && (
             <View style={styles.field}>
               <Text style={[styles.label, { color: colors.mutedForeground }]}>{t('auth.displayName')}</Text>
@@ -295,20 +299,15 @@ export default function LoginScreen() {
             )}
           </View>
 
-          <TouchableOpacity
-            style={[styles.submitBtn, { backgroundColor: colors.income, opacity: loading ? 0.7 : 1 }]}
+          <PrimaryButton
+            label={mode === 'signin' ? t('auth.signIn') : t('auth.signUp')}
             onPress={handleSubmit}
+            loading={loading}
             disabled={loading}
-          >
-            {loading ? (
-              <ActivityIndicator color="#fff" />
-            ) : (
-              <Text style={styles.submitText}>
-                {mode === 'signin' ? t('auth.signIn') : t('auth.signUp')}
-              </Text>
-            )}
-          </TouchableOpacity>
-        </View>
+            variant="primary"
+            style={{ marginTop: 8 }}
+          />
+        </Card>
 
         <TouchableOpacity
           onPress={() => setMode(mode === 'signin' ? 'signup' : 'signin')}
@@ -321,6 +320,7 @@ export default function LoginScreen() {
             </Text>
           </Text>
         </TouchableOpacity>
+        </View>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -348,7 +348,10 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: 24,
-    flexGrow: 1,
+  },
+  body: {
+    paddingHorizontal: 24,
+    paddingTop: 20,
   },
   header: {
     alignItems: 'center',
@@ -356,9 +359,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   logoWrap: {
-    width: 64,
-    height: 64,
-    borderRadius: 20,
+    width: 72,
+    height: 72,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 8,
@@ -387,9 +390,6 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_600SemiBold',
   },
   form: {
-    borderRadius: 20,
-    borderWidth: 1,
-    padding: 20,
     gap: 16,
   },
   field: {

@@ -2,12 +2,11 @@
   "expo": {
     "name": "Al Manar Wood Finance",
     "slug": "mobile",
-    "version": "1.0.0",
+    "version": "1.0.3",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/appImage.png",
     "scheme": "almanar",
     "userInterfaceStyle": "automatic",
-    "supportsRTL": true,
     "newArchEnabled": true,
     "splash": {
       "image": "./assets/images/icon.png",
@@ -20,18 +19,20 @@
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSFaceIDUsageDescription": "Allow Al Manar Finance to use Face ID for quick sign-in and app unlock.",
-        "NSMicrophoneUsageDescription": "Allow Al Manar Finance to use the microphone for voice entry commands."
+        "NSMicrophoneUsageDescription": "Allow Al Manar Finance to use the microphone for voice entry commands.",
+        "NSUserNotificationsUsageDescription": "Allow Al Manar Finance to notify you when workspace members add transactions."
       }
     },
     "android": {
       "package": "com.almanar.woodfinance",
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/images/icon.png",
-        "backgroundColor": "#180D04"
+        "foregroundImage": "./assets/images/appImage.png",
+        "backgroundColor": "#1B2433"
       }
     },
     "web": {
-      "favicon": "./assets/images/icon.png"
+      "favicon": "./assets/images/appImage.png"
     },
     "plugins": [
       "expo-router",
@@ -57,11 +58,18 @@
           "microphonePermission": "Allow Al Manar Finance to use the microphone for voice entry commands."
         }
       ],
-      "expo-secure-store"
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/appImage.png",
+          "color": "#1B2433",
+          "sounds": []
+        }
+      ],
+      "expo-asset"
     ],
     "experiments": {
-      "typedRoutes": true,
-      "reactCompiler": true
+      "typedRoutes": true
     },
     "extra": {
       "eas": {

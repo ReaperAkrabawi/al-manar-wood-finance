@@ -15,6 +15,8 @@ export interface WeeklyReportLabels {
   wages: string;
   withdrawals: string;
   netBalance: string;
+  profitValue: string;
+  profitRatio: string;
   categoryBreakdown: string;
   category: string;
   amount: string;
@@ -37,6 +39,8 @@ export interface WeeklyReportData {
   periodOffset: number;
   weekOffset: number;
   range: { start: Date; end: Date };
+  /** When set, used as the period line in PDF/preview instead of week/month formatting */
+  periodDisplay?: string;
   workspaceName: string;
   generatedAt: Date;
   income: Income[];
@@ -49,6 +53,8 @@ export interface WeeklyReportData {
     wages: number;
     withdrawals: number;
     net: number;
+    profitValue: number;
+    profitRatio: number | null;
   };
   categoryBreakdown: { category: PurchaseCategory; categoryLabel: string; total: number }[];
   labels: WeeklyReportLabels;
@@ -64,6 +70,19 @@ function categoryLabel(lang: AppLanguage, category: PurchaseCategory): string {
   return t(lang, CATEGORY_KEYS[category]);
 }
 
+function buildProfitTotals(income: number, purchases: number, wages: number, withdrawals: number) {
+  const profitValue = income - purchases - wages;
+  return {
+    income,
+    purchases,
+    wages,
+    withdrawals,
+    net: income - purchases - wages - withdrawals,
+    profitValue,
+    profitRatio: income > 0 ? (profitValue / income) * 100 : null,
+  };
+}
+
 export function buildReportLabels(lang: AppLanguage, period: ReportPeriod = 'week'): WeeklyReportLabels {
   return {
     appName: t(lang, 'home.brandName'),
@@ -74,6 +93,8 @@ export function buildReportLabels(lang: AppLanguage, period: ReportPeriod = 'wee
     wages: t(lang, 'common.wages'),
     withdrawals: t(lang, 'common.withdrawals'),
     netBalance: t(lang, 'home.netBalance'),
+    profitValue: t(lang, 'stats.profitValue'),
+    profitRatio: t(lang, 'stats.profitRatio'),
     categoryBreakdown: t(lang, 'report.categoryBreakdown'),
     category: t(lang, 'report.category'),
     amount: t(lang, 'report.amount'),
@@ -145,13 +166,7 @@ export function buildPeriodReportData(
     purchases: periodPurchases,
     wages: periodWages,
     withdrawals: periodWithdrawals,
-    totals: {
-      income: totalIncome,
-      purchases: totalPurchases,
-      wages: totalWages,
-      withdrawals: totalWithdrawals,
-      net: totalIncome - totalPurchases - totalWages - totalWithdrawals,
-    },
+    totals: buildProfitTotals(totalIncome, totalPurchases, totalWages, totalWithdrawals),
     categoryBreakdown,
     labels: buildReportLabels(data.lang, period),
     lang: data.lang,
@@ -172,6 +187,80 @@ export function buildWeeklyReportData(
   },
 ): WeeklyReportData {
   return buildPeriodReportData('week', weekOffset, data);
+}
+
+export type StatsReportMode = 'monthSpan' | 'yearSpan' | 'customSpan';
+
+export function buildDateRangeReportData(
+  range: { start: Date; end: Date },
+  data: {
+    income: Income[];
+    purchases: Purchase[];
+    wages: Wage[];
+    withdrawals: Withdrawal[];
+    workspaceName: string;
+    lang: AppLanguage;
+    isRTL: boolean;
+  },
+  options: { mode: StatsReportMode; periodDisplay: string },
+): WeeklyReportData {
+  const periodIncome = filterByDateRange(data.income, range).sort(
+    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+  );
+  const periodPurchases = filterByDateRange(data.purchases, range).sort(
+    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+  );
+  const periodWages = filterByDateRange(data.wages, range).sort(
+    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+  );
+  const periodWithdrawals = filterByDateRange(data.withdrawals, range).sort(
+    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+  );
+
+  const totalIncome = periodIncome.reduce((s, i) => s + i.amount, 0);
+  const totalPurchases = periodPurchases.reduce((s, p) => s + p.amount, 0);
+  const totalWages = periodWages.reduce((s, w) => s + w.amount, 0);
+  const totalWithdrawals = periodWithdrawals.reduce((s, w) => s + w.amount, 0);
+
+  const catMap: Partial<Record<PurchaseCategory, number>> = {};
+  for (const p of periodPurchases) {
+    catMap[p.category] = (catMap[p.category] ?? 0) + p.amount;
+  }
+  const categoryBreakdown = Object.entries(catMap)
+    .map(([category, total]) => ({
+      category: category as PurchaseCategory,
+      categoryLabel: categoryLabel(data.lang, category as PurchaseCategory),
+      total,
+    }))
+    .sort((a, b) => b.total - a.total);
+
+  const labels = buildReportLabels(data.lang, 'month');
+  labels.title = options.mode === 'yearSpan'
+    ? t(data.lang, 'stats.reportYearlyTitle')
+    : options.mode === 'customSpan'
+      ? t(data.lang, 'stats.reportCustomTitle')
+      : t(data.lang, 'stats.reportMonthlyTitle');
+  labels.weekOf = t(data.lang, 'stats.reportPeriod');
+  labels.emptyWeek = t(data.lang, 'stats.reportEmpty');
+
+  return {
+    period: 'month',
+    periodOffset: 0,
+    weekOffset: 0,
+    range,
+    periodDisplay: options.periodDisplay,
+    workspaceName: data.workspaceName,
+    generatedAt: new Date(),
+    income: periodIncome,
+    purchases: periodPurchases,
+    wages: periodWages,
+    withdrawals: periodWithdrawals,
+    totals: buildProfitTotals(totalIncome, totalPurchases, totalWages, totalWithdrawals),
+    categoryBreakdown,
+    labels,
+    lang: data.lang,
+    isRTL: data.isRTL,
+  };
 }
 
 export async function generateWeeklyReportPdf(data: WeeklyReportData): Promise<string> {

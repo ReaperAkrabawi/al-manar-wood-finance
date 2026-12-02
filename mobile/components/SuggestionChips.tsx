@@ -13,21 +13,24 @@ export function SuggestionChips({ suggestions, onSelect }: SuggestionChipsProps)
   if (suggestions.length === 0) return null;
 
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
-      {suggestions.slice(0, 8).map(s => (
-        <TouchableOpacity
-          key={s}
-          onPress={() => onSelect(s)}
-          style={[styles.chip, { backgroundColor: colors.secondary, borderColor: colors.border }]}
-        >
-          <Text style={[styles.chipText, { color: colors.mutedForeground }]} numberOfLines={1}>{s}</Text>
-        </TouchableOpacity>
-      ))}
-    </ScrollView>
+    <View style={styles.wrap}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
+        {suggestions.slice(0, 8).map(s => (
+          <TouchableOpacity
+            key={s}
+            onPress={() => onSelect(s)}
+            style={[styles.chip, { backgroundColor: colors.secondary, borderColor: colors.border }]}
+          >
+            <Text style={[styles.chipText, { color: colors.mutedForeground }]} numberOfLines={1}>{s}</Text>
+          </TouchableOpacity>
+        ))}
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  wrap: { alignSelf: 'stretch', overflow: 'hidden' },
   row: { gap: 8, paddingVertical: 4 },
   chip: {
     paddingHorizontal: 12,

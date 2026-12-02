@@ -39,3 +39,11 @@ yarn-error.*
 .vercel
 
 .env
+
+# secrets & local builds
+google-services.json
+google-service-account.json
+.fcm-service-account.json
+*.apk
+*.ipa
+dist/

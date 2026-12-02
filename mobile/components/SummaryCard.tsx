@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useSettings } from '@/context/SettingsContext';
 import { useColors } from '@/hooks/useColors';
 import { formatNumber } from '@/utils/format';
+import { withAlpha } from '@/utils/color';
 
 interface SummaryCardProps {
   label: string;
@@ -18,7 +19,11 @@ export function SummaryCard({ label, amount, color, lightColor }: SummaryCardPro
   const formatted = formatNumber(amount, language, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   return (
-    <View style={[styles.card, { backgroundColor: lightColor, borderColor: color + '30' }]}>
+    <View style={[
+      styles.card,
+      colors.cardShadow,
+      { backgroundColor: lightColor, borderColor: withAlpha(color, 0.2) },
+    ]}>
       <Text style={[styles.label, { color }]}>{label}</Text>
       <Text style={[styles.amount, { color }]}>
         <Text style={styles.currency}>JD </Text>
@@ -31,25 +36,25 @@ export function SummaryCard({ label, amount, color, lightColor }: SummaryCardPro
 const styles = StyleSheet.create({
   card: {
     flex: 1,
-    borderRadius: 16,
-    padding: 14,
+    borderRadius: 20,
+    padding: 16,
     borderWidth: 1,
     minWidth: 0,
   },
   label: {
     fontSize: 11,
     fontFamily: 'Inter_600SemiBold',
-    letterSpacing: 0.5,
+    letterSpacing: 0.6,
     textTransform: 'uppercase',
-    marginBottom: 6,
-    opacity: 0.8,
+    marginBottom: 8,
+    opacity: 0.85,
   },
   currency: {
     fontSize: 12,
     fontFamily: 'Inter_500Medium',
   },
   amount: {
-    fontSize: 18,
+    fontSize: 20,
     fontFamily: 'Inter_700Bold',
     letterSpacing: -0.5,
   },

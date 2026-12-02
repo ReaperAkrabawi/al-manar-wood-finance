@@ -1,12 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
+  KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AddFormScroll } from '@/components/ui/AddFormScroll';
+import { FormAmountHero } from '@/components/ui/FormAmountHero';
+import { FormFieldCard } from '@/components/ui/FormFieldCard';
+import { FormHeader } from '@/components/ui/FormHeader';
 import { useFinance } from '@/context/FinanceContext';
 import { useTemplates } from '@/context/TemplatesContext';
 import { useToast } from '@/context/ToastContext';
@@ -14,6 +18,7 @@ import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
 import { parseTemplateParam } from '@/utils/addFormPrefill';
 import { todayIso } from '@/utils/entryHelpers';
+import { withAlpha } from '@/utils/color';
 
 export default function AddWithdrawalScreen() {
   const colors = useColors();
@@ -92,138 +97,101 @@ export default function AddWithdrawalScreen() {
     }
   }
 
-  const topPad = Platform.OS === 'web' ? insets.top + 67 : insets.top;
-
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={[styles.header, { paddingTop: topPad + 8, backgroundColor: colors.background, borderBottomColor: colors.border }]}>
-        <TouchableOpacity onPress={() => router.back()} hitSlop={12}>
-          <Feather name="x" size={22} color={colors.foreground} />
-        </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: colors.foreground }]}>
-          {editId ? t('forms.editWithdrawal') : t('forms.addWithdrawal')}
-        </Text>
-        <TouchableOpacity
-          onPress={handleSave}
-          onLongPress={isNewEntry ? handleSaveAsTemplate : undefined}
-          style={[styles.saveBtn, { backgroundColor: colors.withdrawals }]}
-          activeOpacity={0.8}
-        >
-          <Text style={styles.saveBtnText}>{t('common.save')}</Text>
-        </TouchableOpacity>
-      </View>
+      <FormHeader
+        title={editId ? t('forms.editWithdrawal') : t('forms.addWithdrawal')}
+        onSave={handleSave}
+        onSaveLongPress={isNewEntry ? handleSaveAsTemplate : undefined}
+        saveLabel={t('common.save')}
+        gradientKey="withdrawals"
+      />
 
-      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 40 }]} showsVerticalScrollIndicator={false}>
-        {/* Amount */}
-        <View style={[styles.amountSection, { backgroundColor: colors.withdrawalsLight, borderColor: colors.withdrawals + '30' }]}>
-          <Text style={[styles.amtLabel, { color: colors.withdrawals }]}>{t('forms.amountWithdrawnJd')}</Text>
-          <View style={styles.amtRow}>
-            <Text style={[styles.amtCurrency, { color: colors.withdrawals }]}>JD</Text>
-            <TextInput
-              style={[styles.amtInput, { color: colors.withdrawals }]}
-              value={amount}
-              onChangeText={setAmount}
-              keyboardType="decimal-pad"
-              placeholder={t('common.amountPlaceholder')}
-              placeholderTextColor={colors.withdrawals + '60'}
-              autoFocus={!editId}
-            />
-          </View>
-        </View>
-
-        {/* Info banner */}
-        <View style={[styles.infoBanner, { backgroundColor: colors.withdrawalsLight, borderColor: colors.withdrawals + '30' }]}>
+      <AddFormScroll bottomInset={insets.bottom + 40}>
+        <FormAmountHero
+          label={t('forms.amountWithdrawnJd')}
+          value={amount}
+          onChangeText={setAmount}
+          placeholder={t('common.amountPlaceholder')}
+          gradientKey="withdrawalsForm"
+          autoFocus={!editId}
+        />
+        <View style={[styles.infoBanner, { backgroundColor: withAlpha(colors.withdrawals, 0.15) }]}>
           <Feather name="info" size={15} color={colors.withdrawals} />
           <Text style={[styles.infoText, { color: colors.withdrawals }]}>
             {t('forms.withdrawalInfo')}
           </Text>
         </View>
 
-        {/* Fields */}
-        <View style={[styles.form, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <View style={styles.fieldRow}>
-            <View style={[styles.fieldIcon, { backgroundColor: colors.withdrawalsLight }]}>
-              <Feather name="file-text" size={16} color={colors.withdrawals} />
-            </View>
-            <TextInput
-              style={[styles.fieldInput, { color: colors.foreground }]}
-              value={desc}
-              onChangeText={setDesc}
-              placeholder={t('forms.withdrawalReason')}
-              placeholderTextColor={colors.mutedForeground}
-              returnKeyType="next"
-            />
-          </View>
-          <View style={[styles.divider, { backgroundColor: colors.border }]} />
-          <View style={styles.fieldRow}>
-            <View style={[styles.fieldIcon, { backgroundColor: colors.secondary }]}>
-              <Feather name="calendar" size={16} color={colors.primary} />
-            </View>
-            <TextInput
-              style={[styles.fieldInput, { color: colors.foreground }]}
-              value={date}
-              onChangeText={setDate}
-              placeholder={t('common.datePlaceholder')}
-              placeholderTextColor={colors.mutedForeground}
-              keyboardType="numbers-and-punctuation"
-              returnKeyType="next"
-            />
-          </View>
-          <View style={[styles.divider, { backgroundColor: colors.border }]} />
-          <View style={styles.fieldRow}>
-            <View style={[styles.fieldIcon, { backgroundColor: colors.secondary }]}>
-              <Feather name="message-square" size={16} color={colors.mutedForeground} />
-            </View>
-            <TextInput
-              style={[styles.fieldInput, { color: colors.foreground }]}
-              value={note}
-              onChangeText={setNote}
-              placeholder={t('common.noteOptional')}
-              placeholderTextColor={colors.mutedForeground}
-            />
-          </View>
-        </View>
-      </ScrollView>
+        <FormFieldCard
+          rows={[
+            {
+              icon: 'file-text',
+              iconBg: withAlpha(colors.withdrawals, 0.2),
+              iconColor: colors.withdrawals,
+              children: (
+                <TextInput
+                  style={[styles.fieldInput, { color: colors.foreground }]}
+                  value={desc}
+                  onChangeText={setDesc}
+                  placeholder={t('forms.withdrawalReason')}
+                  placeholderTextColor={colors.mutedForeground}
+                  returnKeyType="next"
+                />
+              ),
+            },
+            {
+              icon: 'calendar',
+              iconBg: withAlpha(colors.primary, 0.2),
+              iconColor: colors.primary,
+              children: (
+                <TextInput
+                  style={[styles.fieldInput, { color: colors.foreground }]}
+                  value={date}
+                  onChangeText={setDate}
+                  placeholder={t('common.datePlaceholder')}
+                  placeholderTextColor={colors.mutedForeground}
+                  keyboardType="numbers-and-punctuation"
+                  returnKeyType="next"
+                />
+              ),
+            },
+            {
+              icon: 'message-square',
+              iconBg: colors.secondary,
+              iconColor: colors.mutedForeground,
+              children: (
+                <TextInput
+                  style={[styles.fieldInput, { color: colors.foreground }]}
+                  value={note}
+                  onChangeText={setNote}
+                  placeholder={t('common.noteOptional')}
+                  placeholderTextColor={colors.mutedForeground}
+                />
+              ),
+            },
+          ]}
+        />
+      </AddFormScroll>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    gap: 12,
-    borderBottomWidth: 1,
+  fieldInput: {
+    fontSize: 15,
+    fontFamily: 'Inter_400Regular',
+    paddingVertical: 4,
   },
-  headerTitle: { flex: 1, fontSize: 18, fontFamily: 'Inter_600SemiBold' },
-  saveBtn: { paddingHorizontal: 20, paddingVertical: 8, borderRadius: 20 },
-  saveBtnText: { color: '#fff', fontSize: 15, fontFamily: 'Inter_600SemiBold' },
-  content: { padding: 16, gap: 14 },
-  amountSection: {
-    borderRadius: 20,
-    padding: 20,
-    borderWidth: 1,
-    alignItems: 'center',
-    gap: 8,
-  },
-  amtLabel: { fontSize: 12, fontFamily: 'Inter_600SemiBold', letterSpacing: 0.5, textTransform: 'uppercase' },
-  amtRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  amtCurrency: { fontSize: 28, fontFamily: 'Inter_400Regular', opacity: 0.6 },
-  amtInput: { fontSize: 48, fontFamily: 'Inter_700Bold', letterSpacing: -2, minWidth: 120, textAlign: 'center' },
   infoBanner: {
+    alignSelf: 'stretch',
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 10,
     padding: 14,
-    borderRadius: 14,
-    borderWidth: 1,
+    borderRadius: 16,
+    marginBottom: 16,
   },
   infoText: { flex: 1, fontSize: 13, fontFamily: 'Inter_400Regular', lineHeight: 20 },
-  form: { borderRadius: 20, padding: 4, borderWidth: 1 },
-  fieldRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12 },
-  fieldIcon: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  fieldInput: { flex: 1, fontSize: 15, fontFamily: 'Inter_400Regular', paddingVertical: 4 },
-  divider: { height: 1, marginHorizontal: 12 },
 });

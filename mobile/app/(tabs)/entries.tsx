@@ -9,13 +9,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { EntryCard } from '@/components/EntryCard';
 import { PhotoModal } from '@/components/PhotoModal';
+import { HeroGradient } from '@/components/ui/HeroGradient';
+import { PeriodSwitcher } from '@/components/PeriodSwitcher';
+import { SegmentedPills } from '@/components/ui/SegmentedPills';
 import { useFinance } from '@/context/FinanceContext';
 import { useSettings } from '@/context/SettingsContext';
 import { useToast } from '@/context/ToastContext';
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
-import type { Income, Purchase, PurchaseCategory, Wage, Withdrawal } from '@/types';
+import type { Income, Period, Purchase, PurchaseCategory, Wage, Withdrawal } from '@/types';
 import { PURCHASE_CATEGORIES } from '@/types';
+import { filterByDateRange, getDateRange } from '@/utils/dateRange';
 import { formatNumber } from '@/utils/format';
 
 type Tab = 'income' | 'purchases' | 'wages' | 'withdrawals';
@@ -25,32 +29,57 @@ export default function EntriesScreen() {
   const insets = useSafeAreaInsets();
   const { language } = useSettings();
   const {
-    filteredIncome, filteredPurchases, filteredWages, filteredWithdrawals,
+    income, purchases, wages, withdrawals,
     deleteIncome, deletePurchase, deleteWage, deleteWithdrawal,
   } = useFinance();
   const { showToast } = useToast();
   const { t, categoryLabel } = useTranslation();
   const [activeTab, setActiveTab] = useState<Tab>('income');
+  const [entriesPeriod, setEntriesPeriod] = useState<Period>('all');
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState<PurchaseCategory | null>(null);
   const [photoModal, setPhotoModal] = useState<string | null>(null);
 
   const topPad = Platform.OS === 'web' ? insets.top + 67 : insets.top;
 
+  const periodFilteredIncome = useMemo(() => {
+    const range = getDateRange(entriesPeriod);
+    if (!range) return income;
+    return filterByDateRange(income, range);
+  }, [income, entriesPeriod]);
+
+  const periodFilteredPurchases = useMemo(() => {
+    const range = getDateRange(entriesPeriod);
+    if (!range) return purchases;
+    return filterByDateRange(purchases, range);
+  }, [purchases, entriesPeriod]);
+
+  const periodFilteredWages = useMemo(() => {
+    const range = getDateRange(entriesPeriod);
+    if (!range) return wages;
+    return filterByDateRange(wages, range);
+  }, [wages, entriesPeriod]);
+
+  const periodFilteredWithdrawals = useMemo(() => {
+    const range = getDateRange(entriesPeriod);
+    if (!range) return withdrawals;
+    return filterByDateRange(withdrawals, range);
+  }, [withdrawals, entriesPeriod]);
+
   const filteredData = useMemo(() => {
     const q = search.toLowerCase();
     if (activeTab === 'income') {
-      return filteredIncome.filter(i => i.desc.toLowerCase().includes(q) || (i.note ?? '').toLowerCase().includes(q));
+      return periodFilteredIncome.filter(i => i.desc.toLowerCase().includes(q) || (i.note ?? '').toLowerCase().includes(q));
     } else if (activeTab === 'purchases') {
-      let items = filteredPurchases.filter(p => p.name.toLowerCase().includes(q) || (p.supplier ?? '').toLowerCase().includes(q));
+      let items = periodFilteredPurchases.filter(p => p.name.toLowerCase().includes(q) || (p.supplier ?? '').toLowerCase().includes(q));
       if (catFilter) items = items.filter(p => p.category === catFilter);
       return items;
     } else if (activeTab === 'wages') {
-      return filteredWages.filter(w => w.worker.toLowerCase().includes(q) || (w.note ?? '').toLowerCase().includes(q));
+      return periodFilteredWages.filter(w => w.worker.toLowerCase().includes(q) || (w.note ?? '').toLowerCase().includes(q));
     } else {
-      return filteredWithdrawals.filter(w => w.desc.toLowerCase().includes(q) || (w.note ?? '').toLowerCase().includes(q));
+      return periodFilteredWithdrawals.filter(w => w.desc.toLowerCase().includes(q) || (w.note ?? '').toLowerCase().includes(q));
     }
-  }, [activeTab, search, catFilter, filteredIncome, filteredPurchases, filteredWages, filteredWithdrawals]);
+  }, [activeTab, search, catFilter, periodFilteredIncome, periodFilteredPurchases, periodFilteredWages, periodFilteredWithdrawals]);
 
   function handleDelete(id: string) {
     if (activeTab === 'income') { deleteIncome(id); showToast(t('toasts.incomeDeleted')); }
@@ -59,16 +88,19 @@ export default function EntriesScreen() {
     else { deleteWithdrawal(id); showToast(t('toasts.withdrawalDeleted')); }
   }
 
-  const tabs: Array<{ key: Tab; label: string; icon: string; color: string }> = [
-    { key: 'income', label: t('common.income'), icon: 'trending-up', color: colors.income },
-    { key: 'purchases', label: t('common.purchases'), icon: 'shopping-bag', color: colors.purchases },
-    { key: 'wages', label: t('common.wages'), icon: 'users', color: colors.wages },
-    { key: 'withdrawals', label: t('common.withdrawals'), icon: 'arrow-down-circle', color: colors.withdrawals },
+  const tabs: Array<{ key: Tab; label: string }> = [
+    { key: 'income', label: t('common.income') },
+    { key: 'purchases', label: t('common.purchases') },
+    { key: 'wages', label: t('common.wages') },
+    { key: 'withdrawals', label: t('common.withdrawals') },
   ];
 
-  const activeColor = tabs.find(tab => tab.key === activeTab)?.color ?? colors.primary;
+  const activeColor = activeTab === 'income' ? colors.income
+    : activeTab === 'purchases' ? colors.purchases
+    : activeTab === 'wages' ? colors.wages
+    : colors.withdrawals;
 
-  function getAddRoute(): string {
+  function getAddRoute(): '/add-income' | '/add-purchase' | '/add-wage' | '/add-withdrawal' {
     if (activeTab === 'income') return '/add-income';
     if (activeTab === 'purchases') return '/add-purchase';
     if (activeTab === 'wages') return '/add-wage';
@@ -151,43 +183,37 @@ export default function EntriesScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <View style={[styles.header, { paddingTop: topPad + 8, backgroundColor: colors.background, borderBottomColor: colors.border }]}>
+      <HeroGradient paddingTop={topPad + 8}>
         <View style={styles.titleRow}>
-          <Text style={[styles.title, { color: colors.foreground }]}>{t('entries.title')}</Text>
-          <TouchableOpacity
-            onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); router.push(getAddRoute() as any); }}
-            style={[styles.addBtn, { backgroundColor: activeColor }]}
-          >
-            <Feather name="plus" size={18} color="#fff" />
-          </TouchableOpacity>
-        </View>
-
-        <FlatList
-          horizontal
-          data={tabs}
-          showsHorizontalScrollIndicator={false}
-          keyExtractor={tab => tab.key}
-          contentContainerStyle={styles.tabsRow}
-          renderItem={({ item: tab }) => (
+          <Text style={styles.heroTitle}>{t('entries.title')}</Text>
+          <View style={styles.titleActions}>
+            {activeTab === 'wages' && (
+              <TouchableOpacity
+                onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); router.push('/wage-report'); }}
+                style={styles.reportBtn}
+                hitSlop={8}
+              >
+                <Feather name="file-text" size={18} color="#FFFFFF" />
+              </TouchableOpacity>
+            )}
             <TouchableOpacity
-              onPress={() => { setActiveTab(tab.key); setSearch(''); setCatFilter(null); }}
-              style={[
-                styles.tabChip,
-                {
-                  backgroundColor: activeTab === tab.key ? tab.color : colors.secondary,
-                  borderColor: activeTab === tab.key ? tab.color : colors.border,
-                },
-              ]}
-              activeOpacity={0.7}
+              onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); router.push({ pathname: getAddRoute() }); }}
+              style={styles.addBtn}
             >
-              <Feather name={tab.icon as any} size={13} color={activeTab === tab.key ? '#fff' : colors.mutedForeground} />
-              <Text style={[styles.tabLabel, { color: activeTab === tab.key ? '#fff' : colors.mutedForeground }]}>
-                {tab.label}
-              </Text>
+              <Feather name="plus" size={18} color="#FFFFFF" />
             </TouchableOpacity>
-          )}
+          </View>
+        </View>
+        <SegmentedPills
+          options={tabs.map(tab => ({ value: tab.key, label: tab.label }))}
+          value={activeTab}
+          onChange={(tab) => { setActiveTab(tab); setSearch(''); setCatFilter(null); }}
+          variant="hero"
         />
+      </HeroGradient>
 
+      <View style={styles.header}>
+        <PeriodSwitcher value={entriesPeriod} onChange={setEntriesPeriod} />
         <View style={[styles.searchWrap, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
           <Feather name="search" size={16} color={colors.mutedForeground} />
           <TextInput
@@ -223,14 +249,14 @@ export default function EntriesScreen() {
                 ]}
                 activeOpacity={0.7}
               >
-                <Text style={[styles.catChipText, { color: catFilter === cat ? '#fff' : colors.mutedForeground }]}>{categoryLabel(cat)}</Text>
+                <Text style={[styles.catChipText, { color: catFilter === cat ? colors.primaryForeground : colors.mutedForeground }]}>{categoryLabel(cat)}</Text>
               </TouchableOpacity>
             )}
           />
         )}
       </View>
 
-      <View style={[styles.totalBar, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
+      <View style={[styles.totalBar, { backgroundColor: colors.card }]}>
         <Text style={[styles.totalLabel, { color: colors.mutedForeground }]}>{t('entries.count', { count: filteredData.length })}</Text>
         <Text style={[styles.totalAmount, { color: activeColor }]}>
           JD {formatNumber(total, language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -263,30 +289,46 @@ export default function EntriesScreen() {
 }
 
 const styles = StyleSheet.create({
+  heroTitle: {
+    fontSize: 24,
+    fontFamily: 'Inter_700Bold',
+    letterSpacing: -0.5,
+    color: '#FFFFFF',
+    flex: 1,
+  },
   header: {
     paddingHorizontal: 16,
+    paddingTop: 12,
     paddingBottom: 12,
     gap: 10,
-    borderBottomWidth: 1,
   },
   titleRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    marginBottom: 12,
   },
-  title: { fontSize: 24, fontFamily: 'Inter_700Bold', letterSpacing: -0.5 },
-  addBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  tabsRow: { gap: 8, paddingBottom: 2 },
-  tabChip: {
+  titleActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 20,
-    borderWidth: 1,
+    gap: 8,
   },
-  tabLabel: { fontSize: 13, fontFamily: 'Inter_500Medium' },
+  reportBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.2)',
+  },
+  addBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.2)',
+  },
   searchWrap: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -305,8 +347,10 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
+    paddingVertical: 10,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    borderRadius: 16,
   },
   totalLabel: { fontSize: 12, fontFamily: 'Inter_400Regular' },
   totalAmount: { fontSize: 14, fontFamily: 'Inter_700Bold' },

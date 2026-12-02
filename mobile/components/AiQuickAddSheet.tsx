@@ -26,6 +26,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AiEntryPreview } from '@/components/AiEntryPreview';
 import { useAuth } from '@/context/AuthContext';
 import { useFinance } from '@/context/FinanceContext';
+import { useLists } from '@/context/ListsContext';
 import { useSettings } from '@/context/SettingsContext';
 import { useToast } from '@/context/ToastContext';
 import { useWorkspace } from '@/context/WorkspaceContext';
@@ -53,8 +54,9 @@ export function AiQuickAddSheet({ visible, onClose }: AiQuickAddSheetProps) {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { workspaceId } = useWorkspace();
-  const { language } = useSettings();
+  const { language, acquireBiometricLockSuppress } = useSettings();
   const { addIncome, addPurchase, addWage, addWithdrawal } = useFinance();
+  const { purchaseLists, wageLists } = useLists();
   const { showToast } = useToast();
   const { t } = useTranslation();
 
@@ -71,6 +73,18 @@ export function AiQuickAddSheet({ visible, onClose }: AiQuickAddSheetProps) {
 
   const phaseRef = useRef<RecordPhase>('idle');
   const pendingStopRef = useRef(false);
+  const releaseLockSuppressRef = useRef<(() => void) | null>(null);
+
+  const beginMicSession = useCallback(() => {
+    if (!releaseLockSuppressRef.current) {
+      releaseLockSuppressRef.current = acquireBiometricLockSuppress();
+    }
+  }, [acquireBiometricLockSuppress]);
+
+  const endMicSession = useCallback(() => {
+    releaseLockSuppressRef.current?.();
+    releaseLockSuppressRef.current = null;
+  }, []);
 
   const reset = useCallback(() => {
     setText('');
@@ -84,7 +98,10 @@ export function AiQuickAddSheet({ visible, onClose }: AiQuickAddSheetProps) {
   }, []);
 
   async function stopActiveRecording() {
-    if (phaseRef.current === 'idle' || phaseRef.current === 'stopping') return;
+    if (phaseRef.current === 'idle' || phaseRef.current === 'stopping') {
+      endMicSession();
+      return;
+    }
     try {
       if (recorderState.isRecording || phaseRef.current === 'recording') {
         await audioRecorder.stop();
@@ -96,6 +113,7 @@ export function AiQuickAddSheet({ visible, onClose }: AiQuickAddSheetProps) {
     pendingStopRef.current = false;
     setRecording(false);
     setMicBusy(false);
+    endMicSession();
   }
 
   const handleClose = useCallback(() => {
@@ -161,6 +179,7 @@ export function AiQuickAddSheet({ visible, onClose }: AiQuickAddSheetProps) {
     phaseRef.current = 'starting';
     pendingStopRef.current = false;
     setMicBusy(true);
+    beginMicSession();
 
     try {
       const perm = await AudioModule.requestRecordingPermissionsAsync();
@@ -168,6 +187,7 @@ export function AiQuickAddSheet({ visible, onClose }: AiQuickAddSheetProps) {
         showToast(t('ai.micDenied'), 'error');
         phaseRef.current = 'idle';
         setMicBusy(false);
+        endMicSession();
         return;
       }
 
@@ -191,6 +211,7 @@ export function AiQuickAddSheet({ visible, onClose }: AiQuickAddSheetProps) {
         phaseRef.current = 'idle';
         setRecording(false);
         setMicBusy(false);
+        endMicSession();
       }
     }
   }
@@ -242,6 +263,7 @@ export function AiQuickAddSheet({ visible, onClose }: AiQuickAddSheetProps) {
       pendingStopRef.current = false;
       setLoading(false);
       setMicBusy(false);
+      endMicSession();
     }
   }
 
@@ -256,29 +278,55 @@ export function AiQuickAddSheet({ visible, onClose }: AiQuickAddSheetProps) {
       showToast(t('toasts.validAmount'), 'error');
       return;
     }
+
+    const matchListName = (raw: string | undefined, items: { name: string }[]) => {
+      const needle = (raw ?? '').trim().toLowerCase();
+      if (!needle) return null;
+      return items.find(i => i.name.toLowerCase() === needle)?.name ?? null;
+    };
+
     setSaving(true);
     try {
+      let saved = 0;
       for (const entry of valid) {
         const date = entry.date ?? new Date().toISOString().split('T')[0]!;
         if (entry.type === 'income') {
           await addIncome({ desc: entry.desc ?? 'Income', amount: entry.amount, date, note: entry.note });
+          saved += 1;
         } else if (entry.type === 'purchase') {
+          const name = matchListName(entry.name, purchaseLists);
+          if (!name) {
+            showToast(t('lists.required'), 'error');
+            continue;
+          }
           await addPurchase({
-            name: entry.name ?? 'Purchase',
+            name,
             amount: entry.amount,
             category: entry.category ?? 'Other',
             supplier: entry.supplier,
             date,
             note: entry.note,
           });
+          saved += 1;
         } else if (entry.type === 'wage') {
-          await addWage({ worker: entry.worker ?? 'Worker', amount: entry.amount, date, note: entry.note });
+          const worker = matchListName(entry.worker, wageLists);
+          if (!worker) {
+            showToast(t('lists.required'), 'error');
+            continue;
+          }
+          await addWage({ worker, amount: entry.amount, date, note: entry.note });
+          saved += 1;
         } else {
           await addWithdrawal({ desc: entry.desc ?? 'Withdrawal', amount: entry.amount, date, note: entry.note });
+          saved += 1;
         }
       }
+      if (saved === 0) {
+        showToast(t('lists.required'), 'error');
+        return;
+      }
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      showToast(t('ai.saved', { count: valid.length }));
+      showToast(t('ai.saved', { count: saved }));
       handleClose();
     } catch {
       showToast(t('toasts.syncError'), 'error');

@@ -1,22 +1,30 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
+  KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Card } from '@/components/ui/Card';
+import { AddFormScroll } from '@/components/ui/AddFormScroll';
+import { FormFieldCard } from '@/components/ui/FormFieldCard';
+import { FormHeader } from '@/components/ui/FormHeader';
+import { FormPhotoCard } from '@/components/ui/FormPhotoCard';
+import { ListPickerField } from '@/components/ListPickerField';
 import { SuggestionChips } from '@/components/SuggestionChips';
 import { useFinance } from '@/context/FinanceContext';
+import { useLists } from '@/context/ListsContext';
 import { useTemplates } from '@/context/TemplatesContext';
 import { useToast } from '@/context/ToastContext';
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
 import { parseTemplateParam } from '@/utils/addFormPrefill';
 import { getUniqueSuppliers, todayIso } from '@/utils/entryHelpers';
-import { resolvePhotoUri } from '@/utils/photoUri';
+import { formatNumber } from '@/utils/format';
+import { withAlpha } from '@/utils/color';
 import type { PurchaseCategory } from '@/types';
 import { PURCHASE_CATEGORIES } from '@/types';
 
@@ -26,14 +34,16 @@ export default function AddPurchaseScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { purchases, addPurchase, editPurchase } = useFinance();
+  const { purchaseLists } = useLists();
   const { addTemplate } = useTemplates();
   const { showToast } = useToast();
-  const { t, categoryLabel } = useTranslation();
+  const { t, categoryLabel, lang } = useTranslation();
   const params = useLocalSearchParams<{ id?: string; duplicateFrom?: string; template?: string }>();
   const editId = params.id;
   const templateData = useMemo(() => parseTemplateParam(params.template), [params.template]);
   const isNewEntry = !editId;
   const supplierSuggestions = useMemo(() => getUniqueSuppliers(purchases), [purchases]);
+  const listNames = useMemo(() => new Set(purchaseLists.map(i => i.name)), [purchaseLists]);
 
   const today = todayIso();
   const [name, setName] = useState('');
@@ -84,7 +94,8 @@ export default function AddPurchaseScreen() {
     }
     if (templateData) {
       const p = templateData.payload;
-      setName(p.name ?? '');
+      const candidate = (p.name ?? '').trim();
+      setName(candidate && listNames.has(candidate) ? candidate : '');
       setCategory(p.category ?? 'Wood');
       setSupplier(p.supplier ?? '');
       setNote(p.note ?? '');
@@ -92,7 +103,7 @@ export default function AddPurchaseScreen() {
       if (p.unitPrice) setUnitPrice(p.unitPrice.toString());
       if (templateData.defaultAmount) setTotalAmount(templateData.defaultAmount.toString());
     }
-  }, [editId, params.duplicateFrom, templateData, purchases, today]);
+  }, [editId, params.duplicateFrom, templateData, purchases, today, listNames]);
 
   async function pickPhoto() {
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -111,14 +122,28 @@ export default function AddPurchaseScreen() {
     if (!result.canceled && result.assets[0]?.base64) setPhoto(result.assets[0].base64);
   }
 
+  function ensureListName(): string | null {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      showToast(t('lists.required'), 'error');
+      return null;
+    }
+    // New entries must pick from the list; edits may keep a legacy free-text name.
+    if (!listNames.has(trimmed) && !editId) {
+      showToast(purchaseLists.length === 0 ? t('lists.noneYet') : t('lists.required'), 'error');
+      return null;
+    }
+    return trimmed;
+  }
+
   async function handleSaveAsTemplate() {
-    if (!name.trim()) { showToast(t('toasts.itemNameRequired'), 'error'); return; }
-    const label = name.trim();
+    const label = ensureListName();
+    if (!label) return;
     await addTemplate({
       type: 'purchase',
       label,
       payload: {
-        name: name.trim(),
+        name: label,
         category,
         supplier: supplier.trim() || undefined,
         note: note.trim() || undefined,
@@ -131,13 +156,14 @@ export default function AddPurchaseScreen() {
   }
 
   async function handleSave() {
-    if (!name.trim()) { showToast(t('toasts.itemNameRequired'), 'error'); return; }
+    const label = ensureListName();
+    if (!label) return;
     const amt = computedTotal;
     if (amt <= 0) { showToast(t('toasts.validAmount'), 'error'); return; }
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     const data = {
-      name: name.trim(),
+      name: label,
       amount: amt,
       qty: amountMode === 'unit' ? (parseFloat(qty) || undefined) : undefined,
       unitPrice: amountMode === 'unit' ? (parseFloat(unitPrice) || undefined) : undefined,
@@ -161,39 +187,36 @@ export default function AddPurchaseScreen() {
     }
   }
 
-  const topPad = Platform.OS === 'web' ? insets.top + 67 : insets.top;
-  const fmtTotal = computedTotal > 0 ? computedTotal.toFixed(2) : '';
+  const fmtTotal = computedTotal > 0
+    ? formatNumber(computedTotal, lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : '';
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={[styles.header, { paddingTop: topPad + 8, backgroundColor: colors.background, borderBottomColor: colors.border }]}>
-        <TouchableOpacity onPress={() => router.back()} hitSlop={12}>
-          <Feather name="x" size={22} color={colors.foreground} />
-        </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: colors.foreground }]}>
-          {editId ? t('forms.editPurchase') : t('forms.addPurchase')}
-        </Text>
-        <TouchableOpacity
-          onPress={handleSave}
-          onLongPress={isNewEntry ? handleSaveAsTemplate : undefined}
-          style={[styles.saveBtn, { backgroundColor: colors.purchases }]}
-          activeOpacity={0.8}
-        >
-          <Text style={styles.saveBtnText}>{t('common.save')}</Text>
-        </TouchableOpacity>
-      </View>
+      <FormHeader
+        title={editId ? t('forms.editPurchase') : t('forms.addPurchase')}
+        onSave={handleSave}
+        onSaveLongPress={isNewEntry ? handleSaveAsTemplate : undefined}
+        saveLabel={t('common.save')}
+        gradientKey="purchases"
+      />
 
-      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 40 }]} showsVerticalScrollIndicator={false}>
-        {/* Amount */}
-        <View style={[styles.amountSection, { backgroundColor: colors.purchasesLight, borderColor: colors.purchases + '30' }]}>
+      <AddFormScroll bottomInset={insets.bottom + 40}>
+        <View style={styles.amountWrap}>
+        <LinearGradient
+          colors={[...colors.gradients.purchasesForm]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.amountSection}
+        >
           <View style={styles.modeToggle}>
             {(['total', 'unit'] as AmountMode[]).map(m => (
               <TouchableOpacity
                 key={m}
                 onPress={() => setAmountMode(m)}
-                style={[styles.modeBtn, { backgroundColor: amountMode === m ? colors.purchases : 'transparent' }]}
+                style={[styles.modeBtn, { backgroundColor: amountMode === m ? 'rgba(255,255,255,0.25)' : 'transparent' }]}
               >
-                <Text style={[styles.modeBtnText, { color: amountMode === m ? '#fff' : colors.purchases }]}>
+                <Text style={[styles.modeBtnText, { color: '#FFFFFF', opacity: amountMode === m ? 1 : 0.7 }]}>
                   {m === 'total' ? t('forms.totalAmount') : t('forms.qtyPrice')}
                 </Text>
               </TouchableOpacity>
@@ -202,104 +225,108 @@ export default function AddPurchaseScreen() {
 
           {amountMode === 'total' ? (
             <View style={styles.amtRow}>
-              <Text style={[styles.amtCurrency, { color: colors.purchases }]}>JD</Text>
+              <Text style={styles.amtCurrency}>JD</Text>
               <TextInput
-                style={[styles.amtInput, { color: colors.purchases }]}
+                style={styles.amtInput}
                 value={totalAmount}
                 onChangeText={setTotalAmount}
                 keyboardType="decimal-pad"
                 placeholder={t('common.amountPlaceholder')}
-                placeholderTextColor={colors.purchases + '60'}
+                placeholderTextColor="rgba(255,255,255,0.4)"
                 autoFocus={isNewEntry}
               />
             </View>
           ) : (
             <View style={styles.unitRow}>
               <TextInput
-                style={[styles.unitInput, { color: colors.purchases, borderColor: colors.purchases + '40', backgroundColor: colors.purchasesLight }]}
+                style={styles.unitInput}
                 value={qty}
                 onChangeText={setQty}
                 keyboardType="decimal-pad"
                 placeholder={t('forms.qty')}
-                placeholderTextColor={colors.purchases + '60'}
+                placeholderTextColor="rgba(255,255,255,0.4)"
               />
-              <Text style={[styles.times, { color: colors.purchases }]}>×</Text>
+              <Text style={styles.times}>×</Text>
               <TextInput
-                style={[styles.unitInput, { color: colors.purchases, borderColor: colors.purchases + '40', backgroundColor: colors.purchasesLight }]}
+                style={styles.unitInput}
                 value={unitPrice}
                 onChangeText={setUnitPrice}
                 keyboardType="decimal-pad"
                 placeholder={t('forms.price')}
-                placeholderTextColor={colors.purchases + '60'}
+                placeholderTextColor="rgba(255,255,255,0.4)"
               />
               {fmtTotal ? (
-                <Text style={[styles.totalCalc, { color: colors.purchases }]}>= JD {fmtTotal}</Text>
+                <Text style={styles.totalCalc}>= JD {fmtTotal}</Text>
               ) : null}
             </View>
           )}
+        </LinearGradient>
         </View>
 
-        {/* Name & Details */}
-        <View style={[styles.form, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <View style={styles.fieldRow}>
-            <View style={[styles.fieldIcon, { backgroundColor: colors.purchasesLight }]}>
-              <Feather name="package" size={16} color={colors.purchases} />
-            </View>
-            <TextInput
-              style={[styles.fieldInput, { color: colors.foreground }]}
-              value={name}
-              onChangeText={setName}
-              placeholder={t('forms.itemName')}
-              placeholderTextColor={colors.mutedForeground}
-              returnKeyType="next"
-            />
-          </View>
-          <View style={[styles.divider, { backgroundColor: colors.border }]} />
-          <View style={styles.fieldRow}>
-            <View style={[styles.fieldIcon, { backgroundColor: colors.secondary }]}>
-              <Feather name="truck" size={16} color={colors.primary} />
-            </View>
-            <TextInput
-              style={[styles.fieldInput, { color: colors.foreground }]}
-              value={supplier}
-              onChangeText={setSupplier}
-              placeholder={t('forms.supplierOptional')}
-              placeholderTextColor={colors.mutedForeground}
-              returnKeyType="next"
-            />
-          </View>
-          <SuggestionChips suggestions={supplierSuggestions} onSelect={setSupplier} />
-          <View style={[styles.divider, { backgroundColor: colors.border }]} />
-          <View style={styles.fieldRow}>
-            <View style={[styles.fieldIcon, { backgroundColor: colors.secondary }]}>
-              <Feather name="calendar" size={16} color={colors.primary} />
-            </View>
-            <TextInput
-              style={[styles.fieldInput, { color: colors.foreground }]}
-              value={date}
-              onChangeText={setDate}
-              placeholder={t('common.datePlaceholder')}
-              placeholderTextColor={colors.mutedForeground}
-              keyboardType="numbers-and-punctuation"
-            />
-          </View>
-          <View style={[styles.divider, { backgroundColor: colors.border }]} />
-          <View style={styles.fieldRow}>
-            <View style={[styles.fieldIcon, { backgroundColor: colors.secondary }]}>
-              <Feather name="message-square" size={16} color={colors.mutedForeground} />
-            </View>
-            <TextInput
-              style={[styles.fieldInput, { color: colors.foreground }]}
-              value={note}
-              onChangeText={setNote}
-              placeholder={t('common.noteOptional')}
-              placeholderTextColor={colors.mutedForeground}
-            />
-          </View>
-        </View>
+        <FormFieldCard
+          rows={[
+            {
+              icon: 'package',
+              iconBg: withAlpha(colors.purchases, 0.2),
+              iconColor: colors.purchases,
+              children: (
+                <ListPickerField
+                  value={name}
+                  items={purchaseLists}
+                  placeholder={t('lists.pickPurchase')}
+                  onSelect={setName}
+                />
+              ),
+            },
+            {
+              icon: 'truck',
+              iconBg: withAlpha(colors.primary, 0.2),
+              iconColor: colors.primary,
+              children: (
+                <TextInput
+                  style={[styles.fieldInput, { color: colors.foreground }]}
+                  value={supplier}
+                  onChangeText={setSupplier}
+                  placeholder={t('forms.supplierOptional')}
+                  placeholderTextColor={colors.mutedForeground}
+                  returnKeyType="next"
+                />
+              ),
+            },
+            {
+              icon: 'calendar',
+              iconBg: colors.secondary,
+              iconColor: colors.primary,
+              children: (
+                <TextInput
+                  style={[styles.fieldInput, { color: colors.foreground }]}
+                  value={date}
+                  onChangeText={setDate}
+                  placeholder={t('common.datePlaceholder')}
+                  placeholderTextColor={colors.mutedForeground}
+                  keyboardType="numbers-and-punctuation"
+                />
+              ),
+            },
+            {
+              icon: 'message-square',
+              iconBg: colors.secondary,
+              iconColor: colors.mutedForeground,
+              children: (
+                <TextInput
+                  style={[styles.fieldInput, { color: colors.foreground }]}
+                  value={note}
+                  onChangeText={setNote}
+                  placeholder={t('common.noteOptional')}
+                  placeholderTextColor={colors.mutedForeground}
+                />
+              ),
+            },
+          ]}
+        />
+        <SuggestionChips suggestions={supplierSuggestions} onSelect={setSupplier} />
 
-        {/* Category */}
-        <View style={[styles.form, { backgroundColor: colors.card, borderColor: colors.border, gap: 10, padding: 14 }]}>
+        <Card style={styles.catCard}>
           <Text style={[styles.catTitle, { color: colors.foreground }]}>{t('forms.category')}</Text>
           <View style={styles.catGrid}>
             {PURCHASE_CATEGORIES.map(cat => (
@@ -310,80 +337,51 @@ export default function AddPurchaseScreen() {
                   styles.catChip,
                   {
                     backgroundColor: category === cat ? colors.purchases : colors.secondary,
-                    borderColor: category === cat ? colors.purchases : colors.border,
                   },
                 ]}
                 activeOpacity={0.7}
               >
-                <Text style={[styles.catChipText, { color: category === cat ? '#fff' : colors.mutedForeground }]}>{categoryLabel(cat)}</Text>
+                <Text style={[styles.catChipText, { color: category === cat ? colors.primaryForeground : colors.mutedForeground }]}>{categoryLabel(cat)}</Text>
               </TouchableOpacity>
             ))}
           </View>
-        </View>
+        </Card>
 
-        {/* Photo */}
-        <View style={[styles.form, { backgroundColor: colors.card, borderColor: colors.border, gap: 12, padding: 16 }]}>
-          <Text style={[styles.catTitle, { color: colors.foreground }]}>{t('forms.receiptPhoto')}</Text>
-          {photo ? (
-            <View style={styles.photoPreviewWrap}>
-              <Image source={{ uri: resolvePhotoUri(photo)! }} style={styles.photoPreview} />
-              <TouchableOpacity onPress={() => setPhoto(undefined)} style={[styles.removePhoto, { backgroundColor: colors.destructive }]}>
-                <Feather name="x" size={14} color="#fff" />
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <View style={styles.photoButtons}>
-              <TouchableOpacity onPress={takePhoto} style={[styles.photoBtn, { backgroundColor: colors.secondary, borderColor: colors.border }]} activeOpacity={0.7}>
-                <Feather name="camera" size={18} color={colors.primary} />
-                <Text style={[styles.photoBtnText, { color: colors.foreground }]}>{t('common.camera')}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={pickPhoto} style={[styles.photoBtn, { backgroundColor: colors.secondary, borderColor: colors.border }]} activeOpacity={0.7}>
-                <Feather name="image" size={18} color={colors.primary} />
-                <Text style={[styles.photoBtnText, { color: colors.foreground }]}>{t('common.gallery')}</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-        </View>
-      </ScrollView>
+        <FormPhotoCard
+          photo={photo}
+          onCamera={takePhoto}
+          onGallery={pickPhoto}
+          onRemove={() => setPhoto(undefined)}
+        />
+      </AddFormScroll>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    gap: 12,
-    borderBottomWidth: 1,
-  },
-  headerTitle: {
-    flex: 1,
-    fontSize: 18,
-    fontFamily: 'Inter_600SemiBold',
-  },
-  saveBtn: {
-    paddingHorizontal: 20,
-    paddingVertical: 8,
-    borderRadius: 20,
-  },
-  saveBtnText: {
-    color: '#fff',
+  fieldInput: {
     fontSize: 15,
-    fontFamily: 'Inter_600SemiBold',
+    fontFamily: 'Inter_400Regular',
+    paddingVertical: 4,
   },
-  content: { padding: 16, gap: 14 },
+  amountWrap: {
+    alignSelf: 'stretch',
+    width: '100%',
+    marginBottom: 16,
+    borderRadius: 24,
+    overflow: 'hidden',
+  },
   amountSection: {
-    borderRadius: 20,
-    padding: 16,
-    borderWidth: 1,
-    alignItems: 'center',
+    padding: 20,
+    width: '100%',
+    alignSelf: 'stretch',
+    alignItems: 'stretch',
     gap: 14,
   },
   modeToggle: {
     flexDirection: 'row',
-    backgroundColor: 'rgba(0,0,0,0.06)',
+    alignSelf: 'center',
+    backgroundColor: 'rgba(0,0,0,0.2)',
     borderRadius: 20,
     padding: 3,
     gap: 2,
@@ -400,70 +398,57 @@ const styles = StyleSheet.create({
   amtRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    alignSelf: 'stretch',
+    width: '100%',
     gap: 8,
+    direction: 'ltr',
   },
   amtCurrency: {
     fontSize: 28,
-    fontFamily: 'Inter_400Regular',
-    opacity: 0.6,
+    fontFamily: 'Inter_700Bold',
+    color: '#FFFFFF',
   },
   amtInput: {
-    fontSize: 48,
+    fontSize: 40,
     fontFamily: 'Inter_700Bold',
-    letterSpacing: -2,
-    minWidth: 120,
-    textAlign: 'center',
+    color: '#FFFFFF',
+    minWidth: 0,
+    flex: 1,
+    textAlign: 'left',
+    padding: 0,
   },
   unitRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    alignSelf: 'stretch',
+    width: '100%',
     gap: 10,
     flexWrap: 'wrap',
     justifyContent: 'center',
+    direction: 'ltr',
   },
   unitInput: {
     height: 48,
     width: 90,
     borderRadius: 12,
-    borderWidth: 1,
+    backgroundColor: 'rgba(255,255,255,0.15)',
     paddingHorizontal: 12,
     fontSize: 18,
     fontFamily: 'Inter_500Medium',
     textAlign: 'center',
+    color: '#FFFFFF',
   },
   times: {
     fontSize: 22,
     fontFamily: 'Inter_400Regular',
+    color: '#FFFFFF',
   },
   totalCalc: {
     fontSize: 18,
     fontFamily: 'Inter_700Bold',
+    color: '#FFFFFF',
   },
-  form: {
-    borderRadius: 20,
-    padding: 4,
-    borderWidth: 1,
-  },
-  fieldRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    padding: 12,
-  },
-  fieldIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  fieldInput: {
-    flex: 1,
-    fontSize: 15,
-    fontFamily: 'Inter_400Regular',
-    paddingVertical: 4,
-  },
-  divider: { height: 1, marginHorizontal: 12 },
+  catCard: { gap: 10, marginBottom: 16 },
   catTitle: {
     fontSize: 15,
     fontFamily: 'Inter_600SemiBold',
@@ -477,40 +462,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 14,
-    borderWidth: 1,
   },
   catChipText: {
     fontSize: 13,
     fontFamily: 'Inter_500Medium',
-  },
-  photoButtons: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  photoBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    height: 48,
-    borderRadius: 14,
-    borderWidth: 1,
-  },
-  photoBtnText: {
-    fontSize: 14,
-    fontFamily: 'Inter_500Medium',
-  },
-  photoPreviewWrap: { position: 'relative', alignSelf: 'center' },
-  photoPreview: { width: 200, height: 160, borderRadius: 12 },
-  removePhoto: {
-    position: 'absolute',
-    top: -8,
-    right: -8,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
 });

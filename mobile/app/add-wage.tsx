@@ -1,25 +1,33 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View,
+  KeyboardAvoidingView, Platform, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { SuggestionChips } from '@/components/SuggestionChips';
+import { AddFormScroll } from '@/components/ui/AddFormScroll';
+import { FormAmountHero } from '@/components/ui/FormAmountHero';
+import { FormFieldCard } from '@/components/ui/FormFieldCard';
+import { FormHeader } from '@/components/ui/FormHeader';
+import { ListPickerField } from '@/components/ListPickerField';
+import { Card } from '@/components/ui/Card';
 import { useFinance } from '@/context/FinanceContext';
+import { useLists } from '@/context/ListsContext';
 import { useTemplates } from '@/context/TemplatesContext';
 import { useToast } from '@/context/ToastContext';
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
 import { parseTemplateParam } from '@/utils/addFormPrefill';
-import { getUniqueWorkers, todayIso } from '@/utils/entryHelpers';
+import { todayIso } from '@/utils/entryHelpers';
+import { withAlpha } from '@/utils/color';
 
 export default function AddWageScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { wages, addWage, editWage } = useFinance();
+  const { wageLists } = useLists();
   const { addTemplate } = useTemplates();
   const { showToast } = useToast();
   const { t } = useTranslation();
@@ -27,7 +35,7 @@ export default function AddWageScreen() {
   const editId = params.id;
   const templateData = useMemo(() => parseTemplateParam(params.template), [params.template]);
   const isNewEntry = !editId;
-  const workerSuggestions = useMemo(() => getUniqueWorkers(wages), [wages]);
+  const listNames = useMemo(() => new Set(wageLists.map(i => i.name)), [wageLists]);
 
   const today = todayIso();
   const [worker, setWorker] = useState('');
@@ -63,21 +71,37 @@ export default function AddWageScreen() {
       return;
     }
     if (templateData) {
-      setWorker(templateData.payload.worker ?? '');
+      const candidate = (templateData.payload.worker ?? '').trim();
+      setWorker(candidate && listNames.has(candidate) ? candidate : '');
       setNote(templateData.payload.note ?? '');
       setRecurring(templateData.payload.recurring ?? false);
       if (templateData.payload.recurringType) setRecurringType(templateData.payload.recurringType);
       if (templateData.defaultAmount) setAmount(templateData.defaultAmount.toString());
     }
-  }, [editId, params.duplicateFrom, templateData, wages, today]);
+  }, [editId, params.duplicateFrom, templateData, wages, today, listNames]);
+
+  function ensureListName(): string | null {
+    const trimmed = worker.trim();
+    if (!trimmed) {
+      showToast(t('lists.required'), 'error');
+      return null;
+    }
+    // New entries must pick from the list; edits may keep a legacy free-text name.
+    if (!listNames.has(trimmed) && !editId) {
+      showToast(wageLists.length === 0 ? t('lists.noneYet') : t('lists.required'), 'error');
+      return null;
+    }
+    return trimmed;
+  }
 
   async function handleSaveAsTemplate() {
-    if (!worker.trim()) { showToast(t('toasts.workerRequired'), 'error'); return; }
+    const label = ensureListName();
+    if (!label) return;
     await addTemplate({
       type: 'wage',
-      label: worker.trim(),
+      label,
       payload: {
-        worker: worker.trim(),
+        worker: label,
         note: note.trim() || undefined,
         recurring,
         recurringType: recurring ? recurringType : undefined,
@@ -88,13 +112,14 @@ export default function AddWageScreen() {
   }
 
   async function handleSave() {
-    if (!worker.trim()) { showToast(t('toasts.workerRequired'), 'error'); return; }
+    const label = ensureListName();
+    if (!label) return;
     const amt = parseFloat(amount);
     if (isNaN(amt) || amt <= 0) { showToast(t('toasts.validAmount'), 'error'); return; }
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     const data = {
-      worker: worker.trim(),
+      worker: label,
       amount: amt,
       date,
       note: note.trim() || undefined,
@@ -115,92 +140,73 @@ export default function AddWageScreen() {
     }
   }
 
-  const topPad = Platform.OS === 'web' ? insets.top + 67 : insets.top;
-
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={[styles.header, { paddingTop: topPad + 8, backgroundColor: colors.background, borderBottomColor: colors.border }]}>
-        <TouchableOpacity onPress={() => router.back()} hitSlop={12}>
-          <Feather name="x" size={22} color={colors.foreground} />
-        </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: colors.foreground }]}>
-          {editId ? t('forms.editWage') : t('forms.addWage')}
-        </Text>
-        <TouchableOpacity
-          onPress={handleSave}
-          onLongPress={isNewEntry ? handleSaveAsTemplate : undefined}
-          style={[styles.saveBtn, { backgroundColor: colors.wages }]}
-          activeOpacity={0.8}
-        >
-          <Text style={styles.saveBtnText}>{t('common.save')}</Text>
-        </TouchableOpacity>
-      </View>
+      <FormHeader
+        title={editId ? t('forms.editWage') : t('forms.addWage')}
+        onSave={handleSave}
+        onSaveLongPress={isNewEntry ? handleSaveAsTemplate : undefined}
+        saveLabel={t('common.save')}
+        gradientKey="wages"
+      />
 
-      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 40 }]} showsVerticalScrollIndicator={false}>
-        {/* Amount */}
-        <View style={[styles.amountSection, { backgroundColor: colors.wagesLight, borderColor: colors.wages + '30' }]}>
-          <Text style={[styles.amtLabel, { color: colors.wages }]}>{t('forms.amountPaidJd')}</Text>
-          <View style={styles.amtRow}>
-            <Text style={[styles.amtCurrency, { color: colors.wages }]}>JD</Text>
-            <TextInput
-              style={[styles.amtInput, { color: colors.wages }]}
-              value={amount}
-              onChangeText={setAmount}
-              keyboardType="decimal-pad"
-              placeholder={t('common.amountPlaceholder')}
-              placeholderTextColor={colors.wages + '60'}
-              autoFocus={isNewEntry}
-            />
-          </View>
-        </View>
+      <AddFormScroll bottomInset={insets.bottom + 40}>
+        <FormAmountHero
+          label={t('forms.amountPaidJd')}
+          value={amount}
+          onChangeText={setAmount}
+          placeholder={t('common.amountPlaceholder')}
+          gradientKey="wagesForm"
+          autoFocus={isNewEntry}
+        />
+        <FormFieldCard
+          rows={[
+            {
+              icon: 'user',
+              iconBg: withAlpha(colors.wages, 0.2),
+              iconColor: colors.wages,
+              children: (
+                <ListPickerField
+                  value={worker}
+                  items={wageLists}
+                  placeholder={t('lists.pickWage')}
+                  onSelect={setWorker}
+                />
+              ),
+            },
+            {
+              icon: 'calendar',
+              iconBg: withAlpha(colors.primary, 0.2),
+              iconColor: colors.primary,
+              children: (
+                <TextInput
+                  style={[styles.fieldInput, { color: colors.foreground }]}
+                  value={date}
+                  onChangeText={setDate}
+                  placeholder={t('common.datePlaceholder')}
+                  placeholderTextColor={colors.mutedForeground}
+                  keyboardType="numbers-and-punctuation"
+                />
+              ),
+            },
+            {
+              icon: 'message-square',
+              iconBg: colors.secondary,
+              iconColor: colors.mutedForeground,
+              children: (
+                <TextInput
+                  style={[styles.fieldInput, { color: colors.foreground }]}
+                  value={note}
+                  onChangeText={setNote}
+                  placeholder={t('forms.wageNotePlaceholder')}
+                  placeholderTextColor={colors.mutedForeground}
+                />
+              ),
+            },
+          ]}
+        />
 
-        {/* Fields */}
-        <View style={[styles.form, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <View style={styles.fieldRow}>
-            <View style={[styles.fieldIcon, { backgroundColor: colors.wagesLight }]}>
-              <Feather name="user" size={16} color={colors.wages} />
-            </View>
-            <TextInput
-              style={[styles.fieldInput, { color: colors.foreground }]}
-              value={worker}
-              onChangeText={setWorker}
-              placeholder={t('forms.workerName')}
-              placeholderTextColor={colors.mutedForeground}
-              returnKeyType="next"
-            />
-          </View>
-          <SuggestionChips suggestions={workerSuggestions} onSelect={setWorker} />
-          <View style={[styles.divider, { backgroundColor: colors.border }]} />
-          <View style={styles.fieldRow}>
-            <View style={[styles.fieldIcon, { backgroundColor: colors.secondary }]}>
-              <Feather name="calendar" size={16} color={colors.primary} />
-            </View>
-            <TextInput
-              style={[styles.fieldInput, { color: colors.foreground }]}
-              value={date}
-              onChangeText={setDate}
-              placeholder={t('common.datePlaceholder')}
-              placeholderTextColor={colors.mutedForeground}
-              keyboardType="numbers-and-punctuation"
-            />
-          </View>
-          <View style={[styles.divider, { backgroundColor: colors.border }]} />
-          <View style={styles.fieldRow}>
-            <View style={[styles.fieldIcon, { backgroundColor: colors.secondary }]}>
-              <Feather name="message-square" size={16} color={colors.mutedForeground} />
-            </View>
-            <TextInput
-              style={[styles.fieldInput, { color: colors.foreground }]}
-              value={note}
-              onChangeText={setNote}
-              placeholder={t('forms.wageNotePlaceholder')}
-              placeholderTextColor={colors.mutedForeground}
-            />
-          </View>
-        </View>
-
-        {/* Recurring */}
-        <View style={[styles.recurSection, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <Card style={styles.recurSection}>
           <View style={styles.recurRow}>
             <View style={[styles.fieldIcon, { backgroundColor: colors.wagesLight }]}>
               <Feather name="repeat" size={16} color={colors.wages} />
@@ -229,7 +235,6 @@ export default function AddWageScreen() {
                       styles.recurTypeBtn,
                       {
                         backgroundColor: recurringType === recurType ? colors.wages : colors.secondary,
-                        borderColor: recurringType === recurType ? colors.wages : colors.border,
                       },
                     ]}
                     activeOpacity={0.7}
@@ -237,9 +242,9 @@ export default function AddWageScreen() {
                     <Feather
                       name={recurType === 'weekly' ? 'calendar' : 'refresh-cw'}
                       size={14}
-                      color={recurringType === recurType ? '#fff' : colors.mutedForeground}
+                      color={recurringType === recurType ? colors.primaryForeground : colors.mutedForeground}
                     />
-                    <Text style={[styles.recurTypeText, { color: recurringType === recurType ? '#fff' : colors.mutedForeground }]}>
+                    <Text style={[styles.recurTypeText, { color: recurringType === recurType ? colors.primaryForeground : colors.mutedForeground }]}>
                       {recurType === 'weekly' ? t('forms.everyWeek') : t('forms.everyMonth')}
                     </Text>
                   </TouchableOpacity>
@@ -247,42 +252,20 @@ export default function AddWageScreen() {
               </View>
             </>
           )}
-        </View>
-      </ScrollView>
+        </Card>
+      </AddFormScroll>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    gap: 12,
-    borderBottomWidth: 1,
+  fieldInput: {
+    fontSize: 15,
+    fontFamily: 'Inter_400Regular',
+    paddingVertical: 4,
   },
-  headerTitle: { flex: 1, fontSize: 18, fontFamily: 'Inter_600SemiBold' },
-  saveBtn: { paddingHorizontal: 20, paddingVertical: 8, borderRadius: 20 },
-  saveBtnText: { color: '#fff', fontSize: 15, fontFamily: 'Inter_600SemiBold' },
-  content: { padding: 16, gap: 14 },
-  amountSection: {
-    borderRadius: 20,
-    padding: 20,
-    borderWidth: 1,
-    alignItems: 'center',
-    gap: 8,
-  },
-  amtLabel: { fontSize: 12, fontFamily: 'Inter_600SemiBold', letterSpacing: 0.5, textTransform: 'uppercase' },
-  amtRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  amtCurrency: { fontSize: 28, fontFamily: 'Inter_400Regular', opacity: 0.6 },
-  amtInput: { fontSize: 48, fontFamily: 'Inter_700Bold', letterSpacing: -2, minWidth: 120, textAlign: 'center' },
-  form: { borderRadius: 20, padding: 4, borderWidth: 1 },
-  fieldRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12 },
-  fieldIcon: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  fieldInput: { flex: 1, fontSize: 15, fontFamily: 'Inter_400Regular', paddingVertical: 4 },
-  divider: { height: 1, marginHorizontal: 12 },
-  recurSection: { borderRadius: 20, padding: 16, borderWidth: 1, gap: 12 },
+  recurSection: { alignSelf: 'stretch', width: '100%', gap: 12, marginBottom: 16 },
+  fieldIcon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   recurRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   recurTitle: { fontSize: 15, fontFamily: 'Inter_500Medium' },
   recurSub: { fontSize: 12, fontFamily: 'Inter_400Regular', marginTop: 1 },
@@ -295,7 +278,7 @@ const styles = StyleSheet.create({
     gap: 6,
     height: 44,
     borderRadius: 12,
-    borderWidth: 1,
   },
   recurTypeText: { fontSize: 14, fontFamily: 'Inter_500Medium' },
+  divider: { height: 1 },
 });

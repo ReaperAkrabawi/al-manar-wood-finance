@@ -5,7 +5,7 @@ import * as Haptics from 'expo-haptics';
 import { useSettings } from '@/context/SettingsContext';
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
-import { formatNumber, getLocale } from '@/utils/format';
+import { formatDateShort, formatNumber } from '@/utils/format';
 import { resolvePhotoUri } from '@/utils/photoUri';
 
 interface EntryCardProps {
@@ -17,6 +17,8 @@ interface EntryCardProps {
   photo?: string;
   badge?: string;
   isRecurring?: boolean;
+  showActions?: boolean;
+  onPress?: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onDuplicate?: () => void;
@@ -25,6 +27,7 @@ interface EntryCardProps {
 
 export function EntryCard({
   type, title, subtitle, amount, date, photo, badge, isRecurring,
+  showActions = true, onPress,
   onEdit, onDelete, onDuplicate, onPhotoPress,
 }: EntryCardProps) {
   const colors = useColors();
@@ -34,7 +37,7 @@ export function EntryCard({
   const typeColor = type === 'income' ? colors.income : type === 'purchase' ? colors.purchases : type === 'wage' ? colors.wages : colors.withdrawals;
   const amountSign = type === 'income' ? '+' : '-';
 
-  const formattedDate = new Date(date).toLocaleDateString(getLocale(language), { month: 'short', day: 'numeric', year: 'numeric' });
+  const formattedDate = formatDateShort(date, language);
   const formattedAmount = formatNumber(amount, language, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   function handleDelete() {
@@ -46,7 +49,12 @@ export function EntryCard({
   }
 
   return (
-    <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+    <TouchableOpacity
+      onPress={onPress}
+      disabled={!onPress}
+      activeOpacity={onPress ? 0.7 : 1}
+      style={[styles.card, colors.cardShadow, { backgroundColor: colors.card, borderColor: colors.border }]}
+    >
       <View style={styles.row}>
         {photo ? (
           <TouchableOpacity onPress={onPhotoPress} activeOpacity={0.8}>
@@ -90,31 +98,33 @@ export function EntryCard({
           <Text style={[styles.amount, { color: type === 'income' ? colors.positive : colors.negative }]}>
             {amountSign}JD {formattedAmount}
           </Text>
-          <View style={styles.actions}>
-            {onDuplicate ? (
-              <TouchableOpacity onPress={onDuplicate} style={[styles.actionBtn, { backgroundColor: colors.secondary }]} hitSlop={8}>
-                <Feather name="copy" size={13} color={colors.mutedForeground} />
+          {showActions ? (
+            <View style={styles.actions}>
+              {onDuplicate ? (
+                <TouchableOpacity onPress={onDuplicate} style={[styles.actionBtn, { backgroundColor: colors.secondary }]} hitSlop={8}>
+                  <Feather name="copy" size={13} color={colors.mutedForeground} />
+                </TouchableOpacity>
+              ) : null}
+              <TouchableOpacity onPress={onEdit} style={[styles.actionBtn, { backgroundColor: colors.secondary }]} hitSlop={8}>
+                <Feather name="edit-2" size={13} color={colors.mutedForeground} />
               </TouchableOpacity>
-            ) : null}
-            <TouchableOpacity onPress={onEdit} style={[styles.actionBtn, { backgroundColor: colors.secondary }]} hitSlop={8}>
-              <Feather name="edit-2" size={13} color={colors.mutedForeground} />
-            </TouchableOpacity>
-            <TouchableOpacity onPress={handleDelete} style={[styles.actionBtn, { backgroundColor: colors.secondary }]} hitSlop={8}>
-              <Feather name="trash-2" size={13} color={colors.destructive} />
-            </TouchableOpacity>
-          </View>
+              <TouchableOpacity onPress={handleDelete} style={[styles.actionBtn, { backgroundColor: colors.secondary }]} hitSlop={8}>
+                <Feather name="trash-2" size={13} color={colors.destructive} />
+              </TouchableOpacity>
+            </View>
+          ) : null}
         </View>
       </View>
-    </View>
+    </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
+    borderRadius: 24,
+    padding: 18,
     marginBottom: 10,
+    borderWidth: 1,
   },
   row: {
     flexDirection: 'row',

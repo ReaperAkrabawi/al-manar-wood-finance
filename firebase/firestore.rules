@@ -1,0 +1,86 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isMember(workspaceId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid));
+    }
+
+    function isOwner(workspaceId) {
+      return isSignedIn()
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)).data.role == 'owner';
+    }
+
+    match /users/{userId} {
+      allow read, write: if isSignedIn() && request.auth.uid == userId;
+
+      match /pushTokens/{tokenId} {
+        allow read, write: if isSignedIn() && request.auth.uid == userId;
+      }
+    }
+
+    match /workspaces/{workspaceId} {
+      allow read: if isMember(workspaceId);
+      allow create: if isSignedIn();
+      allow update: if isMember(workspaceId);
+      allow delete: if isOwner(workspaceId);
+
+      match /members/{memberId} {
+        allow read: if isMember(workspaceId)
+          || (isSignedIn() && memberId == request.auth.uid);
+        allow create: if isSignedIn() && memberId == request.auth.uid;
+        allow update: if isOwner(workspaceId);
+        allow delete: if isOwner(workspaceId)
+          || (isSignedIn() && memberId == request.auth.uid);
+      }
+
+      match /income/{docId} {
+        allow read, write: if isMember(workspaceId);
+      }
+      match /purchases/{docId} {
+        allow read, write: if isMember(workspaceId);
+      }
+      match /wages/{docId} {
+        allow read, write: if isMember(workspaceId);
+      }
+      match /withdrawals/{docId} {
+        allow read, write: if isMember(workspaceId);
+      }
+      match /templates/{docId} {
+        allow read, write: if isMember(workspaceId);
+      }
+      match /purchaseLists/{docId} {
+        allow read, write: if isMember(workspaceId);
+      }
+      match /wageLists/{docId} {
+        allow read, write: if isMember(workspaceId);
+      }
+
+      match /pushTargets/{deviceId} {
+        allow read: if isMember(workspaceId);
+        allow write: if isMember(workspaceId) && request.auth.uid == request.resource.data.uid;
+        allow update, delete: if isMember(workspaceId) && resource.data.uid == request.auth.uid;
+      }
+    }
+
+    match /invites/{inviteCode} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn();
+      allow update: if isSignedIn();
+      allow delete: if isSignedIn() && (
+        resource.data.createdBy == request.auth.uid
+        || (resource.data.workspaceId != null && isOwner(resource.data.workspaceId))
+      );
+    }
+
+    // Collection-group queries on members (e.g. list workspaces for current user)
+    match /{path=**}/members/{memberId} {
+      allow read: if isSignedIn()
+        && (memberId == request.auth.uid || resource.data.uid == request.auth.uid);
+    }
+  }
+}

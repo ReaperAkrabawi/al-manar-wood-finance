@@ -1,6 +1,7 @@
 import React from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { useColors } from '@/hooks/useColors';
+import { StyleSheet, Text, View } from 'react-native';
+
+import { SegmentedPills } from '@/components/ui/SegmentedPills';
 import { useTranslation } from '@/hooks/useTranslation';
 import type { Period } from '@/types';
 
@@ -14,48 +15,22 @@ const PERIOD_KEYS: Array<{ key: Period; labelKey: 'periods.week' | 'periods.mont
 interface PeriodSwitcherProps {
   value: Period;
   onChange: (p: Period) => void;
+  variant?: 'default' | 'hero';
 }
 
-export function PeriodSwitcher({ value, onChange }: PeriodSwitcherProps) {
-  const colors = useColors();
+export function PeriodSwitcher({ value, onChange, variant = 'default' }: PeriodSwitcherProps) {
   const { t } = useTranslation();
+  const options = PERIOD_KEYS.map(p => ({ value: p.key, label: t(p.labelKey) }));
+
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.container}>
-      {PERIOD_KEYS.map(p => (
-        <TouchableOpacity
-          key={p.key}
-          onPress={() => onChange(p.key)}
-          style={[
-            styles.chip,
-            {
-              backgroundColor: p.key === value ? colors.primary : colors.secondary,
-              borderColor: p.key === value ? colors.primary : colors.border,
-            },
-          ]}
-          activeOpacity={0.7}
-        >
-          <Text style={[styles.chipText, { color: p.key === value ? colors.primaryForeground : colors.mutedForeground }]}>
-            {t(p.labelKey)}
-          </Text>
-        </TouchableOpacity>
-      ))}
-    </ScrollView>
+    <View style={styles.wrap}>
+      <SegmentedPills options={options} value={value} onChange={onChange} variant={variant} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    gap: 8,
-    paddingHorizontal: 2,
-  },
-  chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-    borderWidth: 1,
-  },
-  chipText: {
-    fontSize: 13,
-    fontFamily: 'Inter_500Medium',
+  wrap: {
+    marginVertical: 4,
   },
 });

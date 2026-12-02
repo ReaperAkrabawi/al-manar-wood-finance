@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View,
+  Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, Share, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
@@ -10,8 +10,17 @@ import * as Sharing from 'expo-sharing';
 import { router, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useSettings } from '@/context/SettingsContext';
+import { WorkspaceSwitcherTrigger } from '@/components/WorkspaceSwitcherChip';
+import { ColorSwatchPicker } from '@/components/ui/ColorSwatchPicker';
+import { Card } from '@/components/ui/Card';
+import { HeroGradient } from '@/components/ui/HeroGradient';
+import { PrimaryButton } from '@/components/ui/PrimaryButton';
+import { SecondaryButton } from '@/components/ui/SecondaryButton';
+import { SectionHeader } from '@/components/ui/SectionHeader';
+import { SegmentedControl } from '@/components/ui/SegmentedControl';
+import { SettingsDivider, SettingsRow } from '@/components/ui/SettingsRow';
 import { useAuth } from '@/context/AuthContext';
+import { useSettings } from '@/context/SettingsContext';
 import { useFinance } from '@/context/FinanceContext';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { useToast } from '@/context/ToastContext';
@@ -25,15 +34,24 @@ import {
   isBiometricHardwareAvailable,
   setBiometricEnabledFlag,
 } from '@/services/biometricAuth';
-import type { AppLanguage } from '@/types';
+import type { AppLanguage, ThemeMode } from '@/types';
+import { formatJoinWorkspaceError } from '@/utils/workspaceErrors';
 
 export default function SettingsScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { settings, updateSettings, isDark, biometricEnabled, refreshBiometricEnabled, language } = useSettings();
-  const { signOut, isConfigured } = useAuth();
+  const {
+    settings, updateSettings, biometricEnabled, refreshBiometricEnabled, unlockBiometric, language,
+    resetTheme, themeMode, setThemeMode,
+    transactionNotifications, setTransactionNotifications,
+  } = useSettings();
+  const { signOut, deleteAccount, user, isConfigured } = useAuth();
   const { income, purchases, wages, withdrawals } = useFinance();
-  const { workspace, role, memberCount, members, createInvite } = useWorkspace();
+  const {
+    workspace, role, memberCount, members, userWorkspaces,
+    createInvite, joinWorkspace, createWorkspace,
+    renameWorkspace, leaveWorkspace, removeMember,
+  } = useWorkspace();
   const { showToast } = useToast();
   const { t } = useTranslation();
   const topPad = Platform.OS === 'web' ? insets.top + 67 : insets.top;
@@ -44,6 +62,21 @@ export default function SettingsScreen() {
   const [exportLoading, setExportLoading] = useState(false);
   const [bioAvailable, setBioAvailable] = useState(false);
   const [bioToggling, setBioToggling] = useState(false);
+  const [joinCode, setJoinCode] = useState('');
+  const [joinLoading, setJoinLoading] = useState(false);
+  const [createWsName, setCreateWsName] = useState('');
+  const [createWsLoading, setCreateWsLoading] = useState(false);
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteConfirmEmail, setDeleteConfirmEmail] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
+  const [renameInput, setRenameInput] = useState('');
+  const [renameLoading, setRenameLoading] = useState(false);
+  const [leaveLoading, setLeaveLoading] = useState(false);
+
+  useEffect(() => {
+    setRenameInput(workspace?.name ?? '');
+  }, [workspace?.name]);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -95,6 +128,7 @@ export default function SettingsScreen() {
         }
         await setBiometricEnabledFlag(true);
         await refreshBiometricEnabled();
+        unlockBiometric();
         showToast(t('biometric.enabled'));
       } else {
         await disableBiometricLogin();
@@ -104,11 +138,6 @@ export default function SettingsScreen() {
     } finally {
       setBioToggling(false);
     }
-  }
-
-  async function setTheme(dark: boolean) {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    await updateSettings({ darkMode: dark });
   }
 
   async function setLanguage(language: AppLanguage) {
@@ -166,101 +195,345 @@ export default function SettingsScreen() {
     router.replace('/(auth)/login' as Href);
   }
 
+  async function handleJoinAnother() {
+    if (joinCode.trim().length < 6) {
+      showToast(t('workspace.invalidCode'), 'error');
+      return;
+    }
+    setJoinLoading(true);
+    try {
+      await joinWorkspace(joinCode.trim());
+      setJoinCode('');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      showToast(t('workspace.joined'));
+    } catch (err: unknown) {
+      showToast(formatJoinWorkspaceError(err, t), 'error');
+    } finally {
+      setJoinLoading(false);
+    }
+  }
+
+  async function handleCreateAnotherWorkspace() {
+    setCreateWsLoading(true);
+    try {
+      await createWorkspace(createWsName.trim() || t('workspace.defaultName'));
+      setCreateWsName('');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      showToast(t('workspace.created'));
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : t('workspace.createFailed'), 'error');
+    } finally {
+      setCreateWsLoading(false);
+    }
+  }
+
+  function handleDeleteAccount() {
+    setDeleteConfirmEmail('');
+    setDeletePassword('');
+    setDeleteModalOpen(true);
+  }
+
+  async function confirmDeleteAccount() {
+    if (!user?.email) return;
+    if (deleteConfirmEmail.trim().toLowerCase() !== user.email.toLowerCase()) {
+      showToast(t('settings.deleteAccountEmailMismatch'), 'error');
+      return;
+    }
+    if (!deletePassword) {
+      showToast(t('auth.fillAllFields'), 'error');
+      return;
+    }
+    setDeleteLoading(true);
+    try {
+      await deleteAccount(deletePassword);
+      setDeleteModalOpen(false);
+      showToast(t('settings.deleteAccountSuccess'));
+      router.replace('/(auth)/login' as Href);
+    } catch {
+      showToast(t('settings.deleteAccountFailed'), 'error');
+    } finally {
+      setDeleteLoading(false);
+    }
+  }
+
+  async function handleThemeMode(mode: ThemeMode) {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    try {
+      await setThemeMode(mode);
+    } catch {
+      showToast(t('settings.themeChangeFailed'), 'error');
+    }
+  }
+
+  async function handleRenameWorkspace() {
+    if (!renameInput.trim()) {
+      showToast(t('workspace.renameRequired'), 'error');
+      return;
+    }
+    setRenameLoading(true);
+    try {
+      await renameWorkspace(renameInput);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      showToast(t('workspace.renamed'));
+    } catch {
+      showToast(t('workspace.renameFailed'), 'error');
+    } finally {
+      setRenameLoading(false);
+    }
+  }
+
+  function handleLeaveWorkspace() {
+    Alert.alert(t('workspace.leaveTitle'), t('workspace.leaveConfirm'), [
+      { text: t('delete.cancel'), style: 'cancel' },
+      {
+        text: t('workspace.leave'),
+        style: 'destructive',
+        onPress: async () => {
+          setLeaveLoading(true);
+          try {
+            const needsJoin = await leaveWorkspace();
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            showToast(t('workspace.left'));
+            if (needsJoin) {
+              router.replace('/join-workspace' as Href);
+            }
+          } catch (err: unknown) {
+            const msg = err instanceof Error && err.message === 'SOLE_OWNER'
+              ? t('workspace.cannotLeaveSoleOwner')
+              : t('workspace.leaveFailed');
+            showToast(msg, 'error');
+          } finally {
+            setLeaveLoading(false);
+          }
+        },
+      },
+    ]);
+  }
+
+  function handleRemoveMember(memberUid: string, label: string) {
+    Alert.alert(t('workspace.removeMemberTitle'), t('workspace.removeMemberConfirm', { name: label }), [
+      { text: t('delete.cancel'), style: 'cancel' },
+      {
+        text: t('workspace.removeMember'),
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await removeMember(memberUid);
+            showToast(t('workspace.memberRemoved'));
+          } catch {
+            showToast(t('workspace.removeMemberFailed'), 'error');
+          }
+        },
+      },
+    ]);
+  }
+
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView
         style={{ flex: 1, backgroundColor: colors.background }}
-        contentContainerStyle={[styles.content, { paddingTop: topPad + 16, paddingBottom: insets.bottom + (Platform.OS === 'web' ? 120 : 100) }]}
+        contentContainerStyle={{ paddingBottom: insets.bottom + (Platform.OS === 'web' ? 120 : 100) }}
         showsVerticalScrollIndicator={false}
       >
-        <Text style={[styles.title, { color: colors.foreground }]}>{t('settings.title')}</Text>
+        <HeroGradient paddingTop={topPad + 8}>
+          <Text style={styles.heroTitle}>{t('settings.title')}</Text>
+          {isConfigured && workspace?.name ? (
+            <Text style={styles.heroSub}>{workspace.name}</Text>
+          ) : null}
+        </HeroGradient>
 
+        <View style={styles.body}>
         {isConfigured ? (
-        <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>{t('settings.workspace')}</Text>
-          <View style={styles.row}>
-            <View style={[styles.iconWrap, { backgroundColor: colors.incomeLight }]}>
-              <Feather name="briefcase" size={18} color={colors.income} />
-            </View>
-            <View style={styles.rowInfo}>
-              <Text style={[styles.rowTitle, { color: colors.foreground }]}>{workspace?.name ?? t('workspace.defaultName')}</Text>
-              <Text style={[styles.rowSub, { color: colors.mutedForeground }]}>
-                {t('workspace.memberCount', { count: memberCount })}
-              </Text>
-            </View>
-          </View>
-          {role === 'owner' && (
+        <>
+        <Card style={styles.section}>
+          <SectionHeader title={t('workspace.management')} />
+          {role === 'owner' ? (
             <>
-              <View style={[styles.divider, { backgroundColor: colors.border }]} />
-              {workspace?.inviteCode ? (
+              <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>{t('workspace.rename')}</Text>
+              <TextInput
+                style={[styles.input, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.secondary }]}
+                value={renameInput}
+                onChangeText={setRenameInput}
+                placeholder={t('workspace.namePlaceholder')}
+                placeholderTextColor={colors.mutedForeground}
+              />
+              <SecondaryButton
+                label={t('workspace.saveName')}
+                onPress={handleRenameWorkspace}
+                disabled={renameLoading}
+                icon={<Feather name="edit-2" size={16} color={colors.primary} />}
+                style={{ marginTop: 8, opacity: renameLoading ? 0.7 : 1 }}
+              />
+              <SettingsDivider />
+            </>
+          ) : (
+            <SettingsRow
+              icon="briefcase"
+              iconBg={colors.incomeLight}
+              iconColor={colors.income}
+              title={workspace?.name ?? t('workspace.defaultName')}
+              subtitle={`${t('workspace.roleMember')} · ${t('workspace.memberCount', { count: memberCount })}`}
+            />
+          )}
+          {userWorkspaces.length > 1 && (
+            <WorkspaceSwitcherTrigger>
+              {({ open }) => (
                 <>
-                  <Text style={[styles.inviteCode, { color: colors.foreground }]}>{workspace.inviteCode}</Text>
-                  <Text style={[styles.rowSub, { color: colors.mutedForeground, textAlign: 'center' }]}>
-                    {t('workspace.permanentCode')}
-                  </Text>
-                </>
-              ) : null}
-              <TouchableOpacity
-                onPress={handleCopyInviteCode}
-                style={[styles.secondaryBtn, { borderColor: colors.border }]}
-                activeOpacity={0.8}
-              >
-                <Feather name="copy" size={16} color={colors.primary} />
-                <Text style={[styles.secondaryBtnText, { color: colors.foreground }]}>{t('workspace.copyCode')}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={handleCreateInvite}
-                style={[styles.primaryBtn, { backgroundColor: colors.income, opacity: inviteLoading ? 0.7 : 1 }]}
-                disabled={inviteLoading}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.primaryBtnText, { color: '#fff' }]}>{t('workspace.generateInvite')}</Text>
-              </TouchableOpacity>
-              {members.length > 0 && (
-                <>
-                  <Text style={[styles.sectionLabel, { color: colors.mutedForeground, marginTop: 8 }]}>
-                    {t('workspace.members')}
-                  </Text>
-                  {members.map(m => (
-                    <View key={m.uid} style={styles.memberRow}>
-                      <Text style={[styles.rowTitle, { color: colors.foreground }]} numberOfLines={1}>
-                        {m.email ?? m.uid.slice(0, 8)}
-                      </Text>
-                      <Text style={[styles.rowSub, { color: colors.mutedForeground }]}>{m.role}</Text>
-                    </View>
-                  ))}
+                  <SettingsDivider />
+                  <TouchableOpacity onPress={open} activeOpacity={0.8}>
+                    <SettingsRow
+                      icon="layers"
+                      iconBg={colors.secondary}
+                      iconColor={colors.primary}
+                      title={t('workspace.switch')}
+                      subtitle={`${workspace?.name ?? t('workspace.defaultName')} · ${t('workspace.count', { count: userWorkspaces.length })}`}
+                      trailing={<Feather name={language === 'ar' ? 'chevron-left' : 'chevron-right'} size={18} color={colors.mutedForeground} />}
+                    />
+                  </TouchableOpacity>
                 </>
               )}
-            </>
+            </WorkspaceSwitcherTrigger>
           )}
-          <View style={[styles.divider, { backgroundColor: colors.border }]} />
-          <TouchableOpacity
+          <SettingsDivider />
+          <SecondaryButton
+            label={t('workspace.leave')}
+            onPress={handleLeaveWorkspace}
+            disabled={leaveLoading}
+            icon={<Feather name="log-out" size={16} color={colors.destructive} />}
+            style={{ marginTop: 4, borderColor: colors.destructive + '40', opacity: leaveLoading ? 0.7 : 1 }}
+          />
+        </Card>
+
+        <Card style={styles.section}>
+          <SectionHeader title={t('workspace.joinAnother')} subtitle={t('workspace.joinAnotherSub')} />
+          <TextInput
+            style={[styles.input, styles.codeInputSmall, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.secondary }]}
+            value={joinCode}
+            onChangeText={v => setJoinCode(v.toUpperCase())}
+            placeholder="ABC123"
+            placeholderTextColor={colors.mutedForeground}
+            autoCapitalize="characters"
+            maxLength={6}
+          />
+          <PrimaryButton
+            label={t('workspace.join')}
+            variant="income"
+            onPress={handleJoinAnother}
+            loading={joinLoading}
+            disabled={joinLoading}
+            style={{ marginTop: 8 }}
+          />
+          <SettingsDivider />
+          <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>{t('workspace.createAnother')}</Text>
+          <TextInput
+            style={[styles.input, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.secondary }]}
+            value={createWsName}
+            onChangeText={setCreateWsName}
+            placeholder={t('workspace.namePlaceholder')}
+            placeholderTextColor={colors.mutedForeground}
+          />
+          <SecondaryButton
+            label={t('workspace.create')}
+            onPress={handleCreateAnotherWorkspace}
+            disabled={createWsLoading}
+            icon={<Feather name="plus-circle" size={16} color={colors.primary} />}
+            style={{ marginTop: 8, opacity: createWsLoading ? 0.7 : 1 }}
+          />
+        </Card>
+
+        {role === 'owner' && (
+        <Card style={styles.section}>
+          <SectionHeader title={t('workspace.members')} />
+          {workspace?.inviteCode ? (
+            <>
+              <Text style={[styles.inviteCode, { color: colors.foreground }]}>{workspace.inviteCode}</Text>
+              <Text style={[styles.rowSub, { color: colors.mutedForeground, textAlign: 'center' }]}>
+                {t('workspace.permanentCode')}
+              </Text>
+            </>
+          ) : null}
+          <SecondaryButton
+            label={t('workspace.copyCode')}
+            onPress={handleCopyInviteCode}
+            icon={<Feather name="copy" size={16} color={colors.primary} />}
+            style={{ marginTop: 8 }}
+          />
+          <PrimaryButton
+            label={t('workspace.generateInvite')}
+            variant="income"
+            onPress={handleCreateInvite}
+            loading={inviteLoading}
+            disabled={inviteLoading}
+            style={{ marginTop: 8 }}
+          />
+          {members.length > 0 && members.map(m => (
+            <View key={m.uid} style={styles.memberRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.rowTitle, { color: colors.foreground }]} numberOfLines={1}>
+                  {m.email ?? m.uid.slice(0, 8)}
+                </Text>
+                <Text style={[styles.rowSub, { color: colors.mutedForeground }]}>
+                  {m.role === 'owner' ? t('workspace.roleOwner') : t('workspace.roleMember')}
+                </Text>
+              </View>
+              {role === 'owner' && m.uid !== user?.uid ? (
+                <TouchableOpacity
+                  onPress={() => handleRemoveMember(m.uid, m.email ?? m.uid.slice(0, 8))}
+                  hitSlop={8}
+                  style={[styles.removeMemberBtn, { backgroundColor: colors.destructive + '18' }]}
+                >
+                  <Feather name="user-x" size={16} color={colors.destructive} />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ))}
+        </Card>
+        )}
+
+        <Card style={styles.section}>
+          <SectionHeader title={t('settings.account')} />
+          <SecondaryButton
+            label={t('export.csv')}
             onPress={handleExportCsv}
             disabled={exportLoading}
-            style={[styles.secondaryBtn, { borderColor: colors.border, opacity: exportLoading ? 0.7 : 1 }]}
-          >
-            <Feather name="download" size={16} color={colors.primary} />
-            <Text style={[styles.secondaryBtnText, { color: colors.foreground }]}>{t('export.csv')}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={handleSignOut} style={[styles.dangerBtn, { borderColor: colors.destructive + '40' }]}>
-            <Feather name="log-out" size={16} color={colors.destructive} />
-            <Text style={[styles.dangerBtnText, { color: colors.destructive }]}>{t('auth.signOut')}</Text>
-          </TouchableOpacity>
-        </View>
+            icon={<Feather name="download" size={16} color={colors.primary} />}
+            style={{ opacity: exportLoading ? 0.7 : 1 }}
+          />
+          <SecondaryButton
+            label={t('auth.signOut')}
+            onPress={handleSignOut}
+            icon={<Feather name="log-out" size={16} color={colors.destructive} />}
+            style={{ marginTop: 8, borderColor: colors.destructive + '40' }}
+          />
+          <SettingsDivider />
+          <SettingsRow
+            icon="user-x"
+            iconBg={colors.destructive + '18'}
+            iconColor={colors.destructive}
+            title={t('settings.deleteAccount')}
+            subtitle={t('settings.deleteAccountSub')}
+          />
+          <SecondaryButton
+            label={t('settings.deleteAccount')}
+            onPress={handleDeleteAccount}
+            disabled={deleteLoading}
+            icon={<Feather name="trash-2" size={16} color={colors.destructive} />}
+            style={{ marginTop: 8, borderColor: colors.destructive + '40', opacity: deleteLoading ? 0.7 : 1 }}
+          />
+        </Card>
+        </>
         ) : null}
 
-        <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>{t('settings.goalsAlerts')}</Text>
+        <Card style={styles.section}>
+          <SectionHeader title={t('settings.goalsAlerts')} />
 
-          <View style={styles.row}>
-            <View style={[styles.iconWrap, { backgroundColor: colors.incomeLight }]}>
-              <Feather name="target" size={18} color={colors.income} />
-            </View>
-            <View style={styles.rowInfo}>
-              <Text style={[styles.rowTitle, { color: colors.foreground }]}>{t('settings.monthlyIncomeGoal')}</Text>
-              <Text style={[styles.rowSub, { color: colors.mutedForeground }]}>{t('settings.monthlyIncomeGoalSub')}</Text>
-            </View>
-            <View style={styles.inputWrap}>
+          <SettingsRow
+            icon="target"
+            iconBg={colors.incomeLight}
+            iconColor={colors.income}
+            title={t('settings.monthlyIncomeGoal')}
+            subtitle={t('settings.monthlyIncomeGoalSub')}
+            trailing={(
               <TextInput
                 style={[styles.inputSmall, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.secondary }]}
                 value={goalInput}
@@ -272,20 +545,18 @@ export default function SettingsScreen() {
                 returnKeyType="done"
                 onSubmitEditing={saveGoal}
               />
-            </View>
-          </View>
+            )}
+          />
 
-          <View style={[styles.divider, { backgroundColor: colors.border }]} />
+          <SettingsDivider />
 
-          <View style={styles.row}>
-            <View style={[styles.iconWrap, { backgroundColor: colors.destructive + '18' }]}>
-              <Feather name="alert-triangle" size={18} color={colors.destructive} />
-            </View>
-            <View style={styles.rowInfo}>
-              <Text style={[styles.rowTitle, { color: colors.foreground }]}>{t('settings.lowBalanceAlert')}</Text>
-              <Text style={[styles.rowSub, { color: colors.mutedForeground }]}>{t('settings.lowBalanceAlertSub')}</Text>
-            </View>
-            <View style={styles.inputWrap}>
+          <SettingsRow
+            icon="alert-triangle"
+            iconBg={colors.destructive + '18'}
+            iconColor={colors.destructive}
+            title={t('settings.lowBalanceAlert')}
+            subtitle={t('settings.lowBalanceAlertSub')}
+            trailing={(
               <TextInput
                 style={[styles.inputSmall, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.secondary }]}
                 value={thresholdInput}
@@ -297,13 +568,12 @@ export default function SettingsScreen() {
                 returnKeyType="done"
                 onSubmitEditing={saveThreshold}
               />
-            </View>
-          </View>
-        </View>
+            )}
+          />
+        </Card>
 
-        <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>{t('settings.language')}</Text>
-          <Text style={[styles.rowSub, { color: colors.mutedForeground }]}>{t('settings.languageSub')}</Text>
+        <Card style={styles.section}>
+          <SectionHeader title={t('settings.language')} subtitle={t('settings.languageSub')} />
           <View style={styles.optionRow}>
             {(['en', 'ar'] as AppLanguage[]).map(lang => (
               <TouchableOpacity
@@ -324,93 +594,169 @@ export default function SettingsScreen() {
               </TouchableOpacity>
             ))}
           </View>
-        </View>
+        </Card>
 
-        <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>{t('settings.appearance')}</Text>
-          <View style={styles.row}>
-            <View style={[styles.iconWrap, { backgroundColor: colors.secondary }]}>
-              <Feather name={isDark ? 'moon' : 'sun'} size={18} color={colors.primary} />
-            </View>
-            <View style={styles.rowInfo}>
-              <Text style={[styles.rowTitle, { color: colors.foreground }]}>{t('settings.theme')}</Text>
-              <Text style={[styles.rowSub, { color: colors.mutedForeground }]}>{t('settings.themeSub')}</Text>
-            </View>
-          </View>
-          <View style={styles.optionRow}>
-            <TouchableOpacity
-              onPress={() => setTheme(false)}
-              style={[styles.optionBtn, { backgroundColor: !isDark ? colors.primary : colors.secondary, borderColor: !isDark ? colors.primary : colors.border }]}
-              activeOpacity={0.7}
-            >
-              <Feather name="sun" size={16} color={!isDark ? colors.primaryForeground : colors.mutedForeground} />
-              <Text style={[styles.optionBtnText, { color: !isDark ? colors.primaryForeground : colors.foreground }]}>{t('settings.lightMode')}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => setTheme(true)}
-              style={[styles.optionBtn, { backgroundColor: isDark ? colors.primary : colors.secondary, borderColor: isDark ? colors.primary : colors.border }]}
-              activeOpacity={0.7}
-            >
-              <Feather name="moon" size={16} color={isDark ? colors.primaryForeground : colors.mutedForeground} />
-              <Text style={[styles.optionBtnText, { color: isDark ? colors.primaryForeground : colors.foreground }]}>{t('settings.darkMode')}</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+        <Card style={styles.section}>
+          <SectionHeader title={t('settings.appearance')} />
+          <Text style={[styles.rowSub, { color: colors.mutedForeground, marginBottom: 12 }]}>
+            {t('settings.themeSub')}
+          </Text>
+          <SegmentedControl
+            options={[
+              { value: 'light' as ThemeMode, label: t('settings.lightMode') },
+              { value: 'dark' as ThemeMode, label: t('settings.darkMode') },
+              { value: 'system' as ThemeMode, label: t('settings.systemMode') },
+            ]}
+            value={themeMode}
+            onChange={handleThemeMode}
+          />
+
+          <SettingsRow
+            icon="droplet"
+            iconBg={colors.secondary}
+            iconColor={colors.primary}
+            title={t('settings.backgroundColor')}
+            subtitle={t('settings.backgroundColorSub')}
+            style={{ marginTop: 16 }}
+          />
+          <ColorSwatchPicker />
+
+          <SecondaryButton
+            label={t('settings.resetTheme')}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              void resetTheme();
+            }}
+            style={{ marginTop: 12 }}
+            icon={<Feather name="rotate-ccw" size={16} color={colors.foreground} />}
+          />
+        </Card>
 
         {Platform.OS !== 'web' && (
-        <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>{t('settings.biometricSecurity')}</Text>
-          <View style={styles.row}>
-            <View style={[styles.iconWrap, { backgroundColor: colors.incomeLight }]}>
-              <Feather name="smartphone" size={18} color={colors.income} />
-            </View>
-            <View style={styles.rowInfo}>
-              <Text style={[styles.rowTitle, { color: colors.foreground }]}>
-                {biometricEnabled ? t('settings.biometricEnabled') : t('settings.biometricDisabled')}
-              </Text>
-              <Text style={[styles.rowSub, { color: colors.mutedForeground }]}>{t('settings.biometricSub')}</Text>
-            </View>
-            <Switch
-              value={biometricEnabled}
-              onValueChange={handleBiometricToggle}
-              disabled={bioToggling || !bioAvailable}
-              trackColor={{ false: colors.border, true: colors.income + '80' }}
-              thumbColor={biometricEnabled ? colors.income : colors.mutedForeground}
-            />
-          </View>
-        </View>
+        <Card style={styles.section}>
+          <SectionHeader title={t('settings.notifications')} />
+          <SettingsRow
+            icon="bell"
+            iconBg={colors.purchasesLight}
+            iconColor={colors.purchases}
+            title={t('settings.transactionNotifications')}
+            subtitle={t('settings.transactionNotificationsSub')}
+            trailing={(
+              <Switch
+                value={transactionNotifications}
+                onValueChange={enabled => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  void setTransactionNotifications(enabled);
+                }}
+                trackColor={{ false: colors.border, true: colors.income + '80' }}
+                thumbColor={transactionNotifications ? colors.income : colors.mutedForeground}
+              />
+            )}
+          />
+        </Card>
         )}
 
-        <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>{t('settings.about')}</Text>
-          <View style={styles.aboutRow}>
-            <View style={[styles.appLogo, { backgroundColor: colors.secondary }]}>
-              <Feather name="box" size={24} color={colors.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.appName, { color: colors.foreground }]}>{t('settings.appName')}</Text>
-              <Text style={[styles.appVersion, { color: colors.mutedForeground }]}>{t('settings.appVersion')}</Text>
+        {Platform.OS !== 'web' && (
+        <Card style={styles.section}>
+          <SectionHeader title={t('settings.biometricSecurity')} />
+          <SettingsRow
+            icon="smartphone"
+            iconBg={colors.incomeLight}
+            iconColor={colors.income}
+            title={biometricEnabled ? t('settings.biometricEnabled') : t('settings.biometricDisabled')}
+            subtitle={t('settings.biometricSub')}
+            trailing={(
+              <Switch
+                value={biometricEnabled}
+                onValueChange={handleBiometricToggle}
+                disabled={bioToggling || !bioAvailable}
+                trackColor={{ false: colors.border, true: colors.income + '80' }}
+                thumbColor={biometricEnabled ? colors.income : colors.mutedForeground}
+              />
+            )}
+          />
+        </Card>
+        )}
+
+        <Card style={styles.section}>
+          <SectionHeader title={t('settings.about')} />
+          <SettingsRow
+            icon="box"
+            iconBg={colors.secondary}
+            iconColor={colors.primary}
+            title={t('settings.appName')}
+            subtitle={t('settings.appVersion')}
+          />
+        </Card>
+        </View>
+      </ScrollView>
+
+      <Modal visible={deleteModalOpen} transparent animationType="fade" onRequestClose={() => setDeleteModalOpen(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Text style={[styles.modalTitle, { color: colors.foreground }]}>{t('settings.deleteAccountConfirmTitle')}</Text>
+            <Text style={[styles.rowSub, { color: colors.mutedForeground }]}>{t('settings.deleteAccountConfirmBody')}</Text>
+            <TextInput
+              style={[styles.input, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.secondary }]}
+              value={deleteConfirmEmail}
+              onChangeText={setDeleteConfirmEmail}
+              placeholder={t('auth.email')}
+              placeholderTextColor={colors.mutedForeground}
+              autoCapitalize="none"
+              keyboardType="email-address"
+            />
+            <TextInput
+              style={[styles.input, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.secondary }]}
+              value={deletePassword}
+              onChangeText={setDeletePassword}
+              placeholder={t('settings.deleteAccountPassword')}
+              placeholderTextColor={colors.mutedForeground}
+              secureTextEntry
+              autoCapitalize="none"
+            />
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                onPress={() => setDeleteModalOpen(false)}
+                style={[styles.secondaryBtn, { borderColor: colors.border, flex: 1 }]}
+              >
+                <Text style={[styles.secondaryBtnText, { color: colors.foreground }]}>{t('delete.cancel')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={confirmDeleteAccount}
+                disabled={deleteLoading}
+                style={[styles.dangerBtn, { borderColor: colors.destructive + '40', flex: 1, opacity: deleteLoading ? 0.7 : 1 }]}
+              >
+                <Text style={[styles.dangerBtnText, { color: colors.destructive }]}>{t('settings.deleteAccount')}</Text>
+              </TouchableOpacity>
             </View>
           </View>
         </View>
-      </ScrollView>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { padding: 16, gap: 14 },
-  title: {
-    fontSize: 24,
+  body: {
+    paddingHorizontal: 16,
+    paddingTop: 20,
+    gap: 12,
+  },
+  heroTitle: {
+    fontSize: 28,
     fontFamily: 'Inter_700Bold',
     letterSpacing: -0.5,
-    marginBottom: 4,
+    color: '#FFFFFF',
+  },
+  heroSub: {
+    fontSize: 14,
+    fontFamily: 'Inter_400Regular',
+    color: 'rgba(255,255,255,0.75)',
+    marginTop: 4,
   },
   section: {
-    borderRadius: 20,
-    padding: 16,
-    borderWidth: 1,
     gap: 12,
+    marginBottom: 0,
   },
   sectionLabel: {
     fontSize: 11,
@@ -549,5 +895,52 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: 4,
+    gap: 8,
+  },
+  removeMemberBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  workspaceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  activeBadge: {
+    fontSize: 12,
+    fontFamily: 'Inter_600SemiBold',
+  },
+  codeInputSmall: {
+    fontSize: 18,
+    fontFamily: 'Inter_700Bold',
+    letterSpacing: 4,
+    textAlign: 'center',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  modalCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 20,
+    gap: 12,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontFamily: 'Inter_700Bold',
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
   },
 });

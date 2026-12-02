@@ -2,6 +2,8 @@ import React, { createContext, useCallback, useContext, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useColors } from '@/hooks/useColors';
+
 type ToastType = 'success' | 'error' | 'info';
 
 interface ToastItem {
@@ -19,6 +21,7 @@ const ToastContext = createContext<ToastContextValue | null>(null);
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const insets = useSafeAreaInsets();
+  const colors = useColors();
 
   const showToast = useCallback((message: string, type: ToastType = 'success') => {
     const id = Date.now().toString() + Math.random().toString(36).substr(2, 5);
@@ -30,6 +33,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const bottomOffset = Platform.OS === 'web' ? insets.bottom + 94 : insets.bottom + 88;
 
+  const toastBg =
+    (type: ToastType) =>
+      type === 'error' ? colors.destructive
+      : type === 'info' ? colors.wages
+      : colors.income;
+
   return (
     <ToastContext.Provider value={{ showToast }}>
       {children}
@@ -39,12 +48,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             key={toast.id}
             style={[
               styles.toast,
-              toast.type === 'error' ? styles.errorToast
-                : toast.type === 'info' ? styles.infoToast
-                : styles.successToast,
+              colors.cardShadow,
+              { backgroundColor: toastBg(toast.type) },
             ]}
           >
-            <Text style={styles.toastText}>{toast.message}</Text>
+            <Text style={[styles.toastText, { color: colors.primaryForeground }]}>{toast.message}</Text>
           </View>
         ))}
       </View>
@@ -70,19 +78,10 @@ const styles = StyleSheet.create({
   toast: {
     paddingHorizontal: 20,
     paddingVertical: 12,
-    borderRadius: 14,
+    borderRadius: 16,
     maxWidth: 320,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.25,
-    shadowRadius: 6,
-    elevation: 8,
   },
-  successToast: { backgroundColor: '#22C55E' },
-  errorToast: { backgroundColor: '#EF4444' },
-  infoToast: { backgroundColor: '#3B82F6' },
   toastText: {
-    color: '#fff',
     fontSize: 14,
     fontFamily: 'Inter_500Medium',
     textAlign: 'center',

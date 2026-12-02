@@ -5,6 +5,17 @@ node_modules/
 .wrangler/
 dist/
 .expo/
+.expo-release-check/
 web-build/
 .DS_Store
 *.tsbuildinfo
+.tools/
+.idea/
+**/build-output.apk*
+*.apk
+*.ipa
+**/google-services.json
+**/google-service-account.json
+**/*service-account*.json
+**/.fcm-service-account.json
+expo-go-qr.png

@@ -1,6 +1,9 @@
 import type { User } from 'firebase/auth';
 
-const WORKER_URL = process.env.EXPO_PUBLIC_UPLOAD_WORKER_URL;
+import { normalizeBase64Photo } from '@/utils/photoUri';
+import { getWorkerBaseUrl, isWorkerConfigured } from '@/utils/workerUrl';
+
+export { isWorkerConfigured as isPhotoUploadConfigured };
 
 function base64ToBytes(base64: string): Uint8Array {
   const binary = atob(base64);
@@ -11,6 +14,17 @@ function base64ToBytes(base64: string): Uint8Array {
   return bytes;
 }
 
+export function isWorkerPhotoUrl(url: string): boolean {
+  const base = getWorkerBaseUrl();
+  if (!base) return false;
+  try {
+    const workerHost = new URL(base).host;
+    return url.startsWith('http') && new URL(url).host === workerHost && url.includes('/photos/');
+  } catch {
+    return false;
+  }
+}
+
 export async function uploadPhotoFromBase64(
   workspaceId: string,
   entryType: 'income' | 'purchases',
@@ -18,14 +32,15 @@ export async function uploadPhotoFromBase64(
   base64: string,
   user: User,
 ): Promise<string> {
-  if (!WORKER_URL) {
+  const base = getWorkerBaseUrl();
+  if (!base) {
     throw new Error('Photo upload worker is not configured');
   }
 
   const idToken = await user.getIdToken();
-  const bytes = base64ToBytes(base64);
+  const bytes = base64ToBytes(normalizeBase64Photo(base64));
 
-  const response = await fetch(`${WORKER_URL.replace(/\/$/, '')}/upload`, {
+  const response = await fetch(`${base.replace(/\/$/, '')}/upload`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${idToken}`,
@@ -52,10 +67,11 @@ export async function deletePhoto(
   entryId: string,
   user: User,
 ): Promise<void> {
-  if (!WORKER_URL) return;
+  const base = getWorkerBaseUrl();
+  if (!base) return;
 
   const idToken = await user.getIdToken();
-  await fetch(`${WORKER_URL.replace(/\/$/, '')}/photo`, {
+  await fetch(`${base.replace(/\/$/, '')}/photo`, {
     method: 'DELETE',
     headers: {
       Authorization: `Bearer ${idToken}`,
@@ -63,8 +79,4 @@ export async function deletePhoto(
     },
     body: JSON.stringify({ workspaceId, entryType, entryId }),
   });
-}
-
-export function isPhotoUploadConfigured(): boolean {
-  return Boolean(WORKER_URL);
 }

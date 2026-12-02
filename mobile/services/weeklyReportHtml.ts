@@ -1,5 +1,5 @@
 import type { AppLanguage, Income, Purchase, Wage, Withdrawal } from '@/types';
-import { formatCurrency, formatDateShort, formatMonthShort, formatWeekRange, getLocale } from '@/utils/format';
+import { formatCurrency, formatDateShort, formatDateTime, formatMonthYear, formatNumber, formatWeekRange } from '@/utils/format';
 import { resolvePhotoUri } from '@/utils/photoUri';
 import type { WeeklyReportData, WeeklyReportLabels } from './weeklyReport';
 
@@ -126,23 +126,34 @@ function buildCategorySection(
 export function buildWeeklyReportHtml(data: WeeklyReportData): string {
   const { labels, lang, isRTL, range, workspaceName, generatedAt, totals } = data;
   const dir = isRTL ? 'rtl' : 'ltr';
-  const weekLabel = data.period === 'month'
-    ? formatMonthShort(data.range.start, lang)
-    : formatWeekRange(range.start, range.end, lang);
-  const generatedLabel = generatedAt.toLocaleString(getLocale(lang), {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
+  const weekLabel = data.periodDisplay
+    ?? (data.period === 'month'
+      ? formatMonthYear(data.range.start, lang)
+      : formatWeekRange(range.start, range.end, lang));
+  const generatedLabel = formatDateTime(generatedAt, lang);
 
   const hasEntries =
     data.income.length + data.purchases.length + data.wages.length + data.withdrawals.length > 0;
 
-  const summaryRows = [
+  const summaryRows: { label: string; value?: number; display?: string; color: string }[] = [
     { label: labels.income, value: totals.income, color: '#16a34a' },
     { label: labels.purchases, value: totals.purchases, color: '#dc2626' },
     { label: labels.wages, value: totals.wages, color: '#ca8a04' },
     { label: labels.withdrawals, value: totals.withdrawals, color: '#9333ea' },
     { label: labels.netBalance, value: totals.net, color: totals.net >= 0 ? '#16a34a' : '#dc2626' },
+    {
+      label: labels.profitValue,
+      value: totals.profitValue,
+      color: totals.profitValue >= 0 ? '#16a34a' : '#dc2626',
+    },
+    {
+      label: labels.profitRatio,
+      display:
+        totals.profitRatio == null
+          ? '—'
+          : `${formatNumber(totals.profitRatio, lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`,
+      color: '#16a34a',
+    },
   ];
 
   return `<!DOCTYPE html>
@@ -206,7 +217,11 @@ export function buildWeeklyReportHtml(data: WeeklyReportData): string {
       ${summaryRows.map(r => `
         <div class="summary-card">
           <div class="summary-label">${escapeHtml(r.label)}</div>
-          <div class="summary-value" style="color:${r.color}">${formatCurrency(r.value, lang)}</div>
+          <div class="summary-value" style="color:${r.color}">${
+            r.display != null
+              ? escapeHtml(r.display)
+              : escapeHtml(formatCurrency(r.value ?? 0, lang))
+          }</div>
         </div>`).join('')}
     </div>
   </section>

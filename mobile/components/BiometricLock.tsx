@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { router, type Href } from 'expo-router';
@@ -21,6 +21,8 @@ export function BiometricLock({ onUnlock }: BiometricLockProps) {
   const [labelType, setLabelType] = useState<'faceId' | 'fingerprint' | 'deviceUnlock'>('deviceUnlock');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const onUnlockRef = useRef(onUnlock);
+  onUnlockRef.current = onUnlock;
 
   const labelKey =
     labelType === 'faceId'
@@ -39,7 +41,7 @@ export function BiometricLock({ onUnlock }: BiometricLockProps) {
     try {
       const ok = await authenticate(t('biometric.unlockReason'));
       if (ok) {
-        onUnlock();
+        onUnlockRef.current();
       } else {
         setError(true);
       }
@@ -48,18 +50,15 @@ export function BiometricLock({ onUnlock }: BiometricLockProps) {
     } finally {
       setBusy(false);
     }
-  }, [busy, onUnlock, t]);
+  }, [busy, t]);
 
   useEffect(() => {
     getBiometricLabelType().then(setLabelType);
-    authenticate(t('biometric.unlockReason')).then(ok => {
-      if (ok) onUnlock();
-      else setError(true);
-    });
-  }, [onUnlock, t]);
+  }, []);
 
   async function handleUsePassword() {
     await signOut();
+    onUnlock();
     router.replace('/(auth)/login' as Href);
   }
 

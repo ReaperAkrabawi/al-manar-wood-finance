@@ -1,11 +1,13 @@
 import { decodeProtectedHeader, importX509, jwtVerify } from 'jose';
 
 import { parseEntries, summarizePeriod } from './ai';
+import { notifyWorkspaceTransaction, type NotifyTransactionBody } from './notify';
 
 export interface Env {
   PHOTOS: R2Bucket;
   FIREBASE_PROJECT_ID: string;
   GEMINI_API_KEY?: string;
+  WORKER_INTERNAL_SECRET?: string;
   AI: Ai;
 }
 
@@ -67,6 +69,45 @@ export default {
       return new Response(null, { status: 204, headers: cors });
     }
 
+    if (request.method === 'DELETE' && url.pathname.startsWith('/internal/workspace/') && url.pathname.endsWith('/photos')) {
+      const secret = request.headers.get('X-Internal-Secret');
+      if (!env.WORKER_INTERNAL_SECRET || secret !== env.WORKER_INTERNAL_SECRET) {
+        return json({ error: 'Forbidden' }, 403, cors);
+      }
+      const parts = url.pathname.replace('/internal/workspace/', '').split('/');
+      const workspaceId = parts[0];
+      if (!workspaceId) return json({ error: 'Missing workspaceId' }, 400, cors);
+
+      const prefix = `workspaces/${workspaceId}/`;
+      let cursor: string | undefined;
+      let deleted = 0;
+      do {
+        const listed = await env.PHOTOS.list({ prefix, cursor, limit: 100 });
+        await Promise.all(listed.objects.map(obj => env.PHOTOS.delete(obj.key)));
+        deleted += listed.objects.length;
+        cursor = listed.truncated ? listed.cursor : undefined;
+      } while (cursor);
+
+      return json({ ok: true, deleted }, 200, cors);
+    }
+
+    if (request.method === 'GET' && url.pathname.startsWith('/photos/')) {
+      const parts = url.pathname.replace('/photos/', '').split('/');
+      if (parts.length !== 3) return json({ error: 'Not found' }, 404, cors);
+      const [workspaceId, entryType, fileName] = parts;
+      const entryId = fileName.replace('.jpg', '');
+      const key = photoKey(workspaceId!, entryType!, entryId);
+      const object = await env.PHOTOS.get(key);
+      if (!object) return json({ error: 'Not found' }, 404, cors);
+      return new Response(object.body, {
+        headers: {
+          ...cors,
+          'Content-Type': object.httpMetadata?.contentType ?? 'image/jpeg',
+          'Cache-Control': 'public, max-age=31536000',
+        },
+      });
+    }
+
     try {
       const authHeader = request.headers.get('Authorization');
       if (!authHeader?.startsWith('Bearer ')) {
@@ -97,23 +138,6 @@ export default {
 
         const publicUrl = `${url.origin}/photos/${workspaceId}/${entryType}/${entryId}.jpg`;
         return json({ url: publicUrl }, 200, cors);
-      }
-
-      if (request.method === 'GET' && url.pathname.startsWith('/photos/')) {
-        const parts = url.pathname.replace('/photos/', '').split('/');
-        if (parts.length !== 3) return json({ error: 'Not found' }, 404, cors);
-        const [workspaceId, entryType, fileName] = parts;
-        const entryId = fileName.replace('.jpg', '');
-        const key = photoKey(workspaceId!, entryType!, entryId);
-        const object = await env.PHOTOS.get(key);
-        if (!object) return json({ error: 'Not found' }, 404, cors);
-        return new Response(object.body, {
-          headers: {
-            ...cors,
-            'Content-Type': object.httpMetadata?.contentType ?? 'image/jpeg',
-            'Cache-Control': 'public, max-age=31536000',
-          },
-        });
       }
 
       if (request.method === 'DELETE' && url.pathname === '/photo') {
@@ -175,6 +199,18 @@ export default {
           lines: body.lines,
         });
         return json({ summary }, 200, cors);
+      }
+
+      if (request.method === 'POST' && url.pathname === '/notify/transaction') {
+        const body = await request.json() as NotifyTransactionBody;
+        if (!body.workspaceId || !body.type || !body.entryId || body.amount == null || !body.date) {
+          return json({ error: 'Missing notify fields' }, 400, cors);
+        }
+        if (!(await isWorkspaceMember(env, body.workspaceId, uid, token))) {
+          return json({ error: 'Forbidden' }, 403, cors);
+        }
+        await notifyWorkspaceTransaction(env, uid, token, body);
+        return json({ ok: true }, 200, cors);
       }
 
       return json({ error: 'Not found' }, 404, cors);

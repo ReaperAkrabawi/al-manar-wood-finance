@@ -1,0 +1,11 @@
+# Keep EAS upload small — dependencies are installed on the build server
+node_modules/
+.git/
+.expo/
+.expo-release-check/
+dist/
+build-output.apk
+build-output.apk.cpgz
+*.md
+scripts/
+server/

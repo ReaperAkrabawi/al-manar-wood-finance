@@ -57,6 +57,16 @@ export interface Withdrawal {
 
 export type AppLanguage = 'en' | 'ar';
 
+export type ThemePreset = 'default' | 'slate' | 'ocean' | 'forest' | 'rose' | 'custom';
+
+export type ThemeMode = 'light' | 'dark' | 'system';
+
+export interface LocalThemeSettings {
+  themePreset?: ThemePreset;
+  customBackground?: string;
+  themeMode?: ThemeMode;
+}
+
 export interface WorkspaceSettings {
   incomeGoal?: number;
   lowBalanceThreshold?: number;
@@ -89,6 +99,19 @@ export interface EntryTemplate {
   label: string;
   payload: TemplatePayload;
   defaultAmount?: number;
+}
+
+/** Named item for purchase/wage pickers (workspace list). */
+export interface ListItem {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
+export interface UserWorkspaceSummary {
+  id: string;
+  name: string;
+  role: WorkspaceRole;
 }
 
 export interface WorkspaceMember {

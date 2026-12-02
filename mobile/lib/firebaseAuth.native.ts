@@ -1,13 +1,18 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { FirebaseApp } from 'firebase/app';
-import { getAuth, initializeAuth, type Auth } from 'firebase/auth';
+import {
+  getAuth,
+  initializeAuth,
+  // RN auth entry (via metro) exports this; default web typings do not.
+  // @ts-expect-error React Native persistence helper
+  getReactNativePersistence,
+  type Auth,
+} from 'firebase/auth';
 
-// getReactNativePersistence is only in the RN Firebase Auth build; resolved at runtime on native.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { getReactNativePersistence } = require('@firebase/auth/dist/rn/index.js') as {
-  getReactNativePersistence: (storage: typeof AsyncStorage) => import('firebase/auth').Persistence;
-};
-
+/**
+ * Persist auth with AsyncStorage so sessions survive app restarts.
+ * Falls back to getAuth if Auth was already initialized (Fast Refresh).
+ */
 export function initAuth(app: FirebaseApp): Auth {
   try {
     return initializeAuth(app, {

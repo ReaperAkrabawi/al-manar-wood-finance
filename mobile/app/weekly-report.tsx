@@ -29,8 +29,8 @@ import {
   type ReportPeriod,
   type WeeklyReportData,
 } from '@/services/weeklyReport';
-import { isWorkerConfigured, summarizePeriod } from '@/services/aiService';
-import { formatMonthShort, formatWeekRange } from '@/utils/format';
+import { getAiErrorToastKey, isWorkerConfigured, summarizePeriod } from '@/services/aiService';
+import { formatMonthYear, formatWeekRange } from '@/utils/format';
 
 function buildSummarizeLines(data: WeeklyReportData): string[] {
   const lines: string[] = [];
@@ -75,7 +75,7 @@ export default function WeeklyReportScreen() {
   );
 
   const periodLabel = period === 'month'
-    ? formatMonthShort(reportData.range.start, language)
+    ? formatMonthYear(reportData.range.start, language)
     : formatWeekRange(reportData.range.start, reportData.range.end, language);
 
   function changePeriod(delta: number) {
@@ -113,7 +113,8 @@ export default function WeeklyReportScreen() {
       setSummary(text);
     } catch (err) {
       console.error('Summary failed:', err);
-      showToast(t('ai.summaryFailed'), 'error');
+      const key = getAiErrorToastKey(err);
+      showToast(t(key === 'ai.parseFailed' ? 'ai.summaryFailed' : key), 'error');
     } finally {
       setSummarizing(false);
     }

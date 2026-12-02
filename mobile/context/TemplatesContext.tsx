@@ -44,12 +44,19 @@ export function TemplatesProvider({ children }: { children: React.ReactNode }) {
 
     setLoading(true);
     const db = getFirebaseDb();
-    const unsub = onSnapshot(collection(db, 'workspaces', workspaceId, 'templates'), snap => {
-      const items = snap.docs.map(d => ({ id: d.id, ...d.data() } as EntryTemplate));
-      setTemplates(items.sort((a, b) => a.label.localeCompare(b.label)));
-      AsyncStorage.setItem(CACHE_KEY, JSON.stringify(items)).catch(() => {});
-      setLoading(false);
-    });
+    const unsub = onSnapshot(
+      collection(db, 'workspaces', workspaceId, 'templates'),
+      snap => {
+        const items = snap.docs.map(d => ({ id: d.id, ...d.data() } as EntryTemplate));
+        setTemplates(items.sort((a, b) => a.label.localeCompare(b.label)));
+        AsyncStorage.setItem(CACHE_KEY, JSON.stringify(items)).catch(() => {});
+        setLoading(false);
+      },
+      err => {
+        console.error('Firestore listener error (templates):', err);
+        setLoading(false);
+      },
+    );
     return unsub;
   }, [workspaceId]);
 

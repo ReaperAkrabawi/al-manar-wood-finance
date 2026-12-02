@@ -5,7 +5,7 @@ import { Feather } from '@expo/vector-icons';
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
 import type { WeeklyReportData } from '@/services/weeklyReport';
-import { formatCurrency, formatDateShort } from '@/utils/format';
+import { formatCurrency, formatDateShort, formatNumber } from '@/utils/format';
 import { resolvePhotoUri } from '@/utils/photoUri';
 
 interface WeeklyReportPreviewProps {
@@ -21,7 +21,19 @@ export function WeeklyReportPreview({ data, onPhotoPress }: WeeklyReportPreviewP
   const hasEntries =
     data.income.length + data.purchases.length + data.wages.length + data.withdrawals.length > 0;
 
-  const summaryCards = [
+  const profitRatioDisplay =
+    totals.profitRatio == null
+      ? '—'
+      : `${formatNumber(totals.profitRatio, lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+
+  const summaryCards: {
+    label: string;
+    value?: number;
+    display?: string;
+    color: string;
+    bg: string;
+    fullWidth?: boolean;
+  }[] = [
     { label: labels.income, value: totals.income, color: colors.income, bg: colors.incomeLight },
     { label: labels.purchases, value: totals.purchases, color: colors.purchases, bg: colors.purchasesLight },
     { label: labels.wages, value: totals.wages, color: colors.wages, bg: colors.wagesLight },
@@ -31,6 +43,19 @@ export function WeeklyReportPreview({ data, onPhotoPress }: WeeklyReportPreviewP
       value: totals.net,
       color: totals.net >= 0 ? colors.positive : colors.negative,
       bg: totals.net >= 0 ? colors.incomeLight : colors.destructive + '18',
+      fullWidth: true,
+    },
+    {
+      label: labels.profitValue,
+      value: totals.profitValue,
+      color: totals.profitValue >= 0 ? colors.positive : colors.negative,
+      bg: totals.profitValue >= 0 ? colors.incomeLight : colors.destructive + '18',
+    },
+    {
+      label: labels.profitRatio,
+      display: profitRatioDisplay,
+      color: colors.income,
+      bg: colors.incomeLight,
     },
   ];
 
@@ -43,12 +68,14 @@ export function WeeklyReportPreview({ data, onPhotoPress }: WeeklyReportPreviewP
             style={[
               styles.summaryCard,
               { backgroundColor: c.bg, borderColor: c.color + '30' },
-              i === summaryCards.length - 1 && styles.summaryCardFull,
+              c.fullWidth && styles.summaryCardFull,
             ]}
           >
             <Text style={[styles.summaryLabel, { color: c.color }]}>{c.label}</Text>
             <Text style={[styles.summaryValue, { color: c.color }]}>
-              {c.value < 0 ? '-' : ''}{formatCurrency(Math.abs(c.value), lang)}
+              {c.display != null
+                ? c.display
+                : `${(c.value ?? 0) < 0 ? '-' : ''}${formatCurrency(Math.abs(c.value ?? 0), lang)}`}
             </Text>
           </View>
         ))}

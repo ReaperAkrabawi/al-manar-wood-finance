@@ -1,0 +1,13 @@
+{
+  "name": "almanar-firebase",
+  "private": true,
+  "scripts": {
+    "login": "firebase login",
+    "deploy-rules": "firebase deploy --only firestore:rules,firestore:indexes",
+    "deploy-functions": "cd functions && npm install && npm run build && cd .. && firebase deploy --only functions",
+    "use": "firebase use"
+  },
+  "devDependencies": {
+    "firebase-tools": "^14.0.0"
+  }
+}

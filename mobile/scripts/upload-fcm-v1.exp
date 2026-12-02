@@ -1,0 +1,47 @@
+#!/usr/bin/expect -f
+set timeout 300
+cd [file dirname [file dirname [info script]]]
+
+spawn npx eas-cli credentials -p android
+
+# preview profile (down from development)
+expect "Which build profile"
+send "\033\[B\r"
+
+# Google Service Account
+expect "What do you want to do"
+send "\033\[B\r"
+
+# FCM V1 push notifications menu
+expect {
+  -re "Push Notifications.*FCM V1|FCM V1" {
+    send "\r"
+    exp_continue
+  }
+  "What do you want to do" {
+    send "\r"
+    exp_continue
+  }
+  "Upload a new service account key" {
+    send "\r"
+    exp_continue
+  }
+  -re "google-service-account|fcm-service-account|service account key" {
+    send "Y\r"
+    exp_continue
+  }
+  "detected" {
+    send "Y\r"
+    exp_continue
+  }
+  "Go back" {
+    send "\033\[B\r"
+    exp_continue
+  }
+  "Exit" {
+    send "\r"
+  }
+  eof
+}
+
+wait

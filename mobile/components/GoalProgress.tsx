@@ -20,7 +20,7 @@ export function GoalProgress({ current, goal }: GoalProgressProps) {
   const barColor = pct >= 100 ? colors.positive : pct >= 60 ? colors.primary : colors.warning;
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.card, borderColor: colors.border }]}>
+    <View style={[styles.container, { backgroundColor: colors.card }]}>
       <View style={styles.header}>
         <Text style={[styles.label, { color: colors.mutedForeground }]}>{t('home.monthlyGoal')}</Text>
         <Text style={[styles.values, { color: colors.foreground }]}>
@@ -31,16 +31,15 @@ export function GoalProgress({ current, goal }: GoalProgressProps) {
       <View style={[styles.track, { backgroundColor: colors.muted }]}>
         <View style={[styles.fill, { width: `${pct}%`, backgroundColor: barColor }]} />
       </View>
-      <Text style={[styles.pctText, { color: barColor }]}>{pct.toFixed(0)}%</Text>
+      <Text style={[styles.pctText, { color: barColor }]}>{formatted(pct)}%</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    borderRadius: 16,
+    borderRadius: 20,
     padding: 16,
-    borderWidth: 1,
     gap: 10,
   },
   header: {

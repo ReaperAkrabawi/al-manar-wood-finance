@@ -1,6 +1,8 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import type { Auth } from 'firebase/auth';
-import { getFirestore, initializeFirestore, type Firestore } from 'firebase/firestore';
+import { getFirestore, type Firestore } from 'firebase/firestore';
+import { getFunctions, type Functions } from 'firebase/functions';
+import { httpsCallable } from 'firebase/functions';
 
 import { initAuth } from './firebaseAuth';
 
@@ -22,6 +24,7 @@ export const isFirebaseConfigured = Boolean(
 let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
 let db: Firestore | null = null;
+let functions: Functions | null = null;
 
 export function getFirebaseApp(): FirebaseApp {
   if (!isFirebaseConfigured) {
@@ -42,14 +45,19 @@ export function getFirebaseAuth(): Auth {
 
 export function getFirebaseDb(): Firestore {
   if (!db) {
-    const firebaseApp = getFirebaseApp();
-    try {
-      db = initializeFirestore(firebaseApp, {
-        experimentalForceLongPolling: true,
-      });
-    } catch {
-      db = getFirestore(firebaseApp);
-    }
+    db = getFirestore(getFirebaseApp());
   }
   return db;
+}
+
+export function getFirebaseFunctions(): Functions {
+  if (!functions) {
+    functions = getFunctions(getFirebaseApp());
+  }
+  return functions;
+}
+
+export async function callDeleteAccount(): Promise<void> {
+  const fn = httpsCallable(getFirebaseFunctions(), 'deleteAccount');
+  await fn({});
 }
